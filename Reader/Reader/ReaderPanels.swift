@@ -231,6 +231,10 @@ enum BookSearcher {
         return out
     }
 
+    private static func clean(_ s: String) -> String {
+        s.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+    }
+
     static func search(_ query: String, in spine: [URL]) -> [SearchHit] {
         var hits: [SearchHit] = []
         for (i, url) in spine.enumerated() {
@@ -238,10 +242,11 @@ enum BookSearcher {
             var from = text.startIndex
             var n = 0
             while let r = text.range(of: query, options: [.caseInsensitive], range: from..<text.endIndex) {
-                let before = text[text.index(r.lowerBound, offsetBy: -50, limitedBy: text.startIndex) ?? text.startIndex..<r.lowerBound]
-                let after = text[r.upperBound..<(text.index(r.upperBound, offsetBy: 70, limitedBy: text.endIndex) ?? text.endIndex)]
-                func clean(_ s: Substring) -> String { s.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression) }
-                hits.append(SearchHit(chapter: i, occurrence: n, query: query, before: clean(before), match: String(text[r]), after: clean(after)))
+                let lo: String.Index = text.index(r.lowerBound, offsetBy: -50, limitedBy: text.startIndex) ?? text.startIndex
+                let hi: String.Index = text.index(r.upperBound, offsetBy: 70, limitedBy: text.endIndex) ?? text.endIndex
+                let before: String = clean(String(text[lo..<r.lowerBound]))
+                let after: String = clean(String(text[r.upperBound..<hi]))
+                hits.append(SearchHit(chapter: i, occurrence: n, query: query, before: before, match: String(text[r]), after: after))
                 n += 1
                 from = r.upperBound
                 if hits.count >= 500 { return hits }
