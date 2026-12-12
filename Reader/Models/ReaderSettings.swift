@@ -2,60 +2,53 @@ import SwiftUI
 import UIKit
 
 enum ReaderTheme: String, CaseIterable, Codable, Identifiable {
-    case paper, sepia, sage, dusk, night
+    case white, sepia, gray, black
     var id: String { rawValue }
 
     var name: String {
         switch self {
-        case .paper: return "Paper"
+        case .white: return "White"
         case .sepia: return "Sepia"
-        case .sage: return "Sage"
-        case .dusk: return "Dusk"
-        case .night: return "Night"
+        case .gray: return "Gray"
+        case .black: return "Black"
         }
     }
 
     var bgHex: UInt32 {
         switch self {
-        case .paper: return 0xFBF8F2
-        case .sepia: return 0xF1E5CF
-        case .sage: return 0xE5EBE0
-        case .dusk: return 0x2A2724
-        case .night: return 0x000000
+        case .white: return 0xFFFFFF
+        case .sepia: return 0xF4ECD8
+        case .gray: return 0x4A4A4C
+        case .black: return 0x000000
         }
     }
 
     var fgHex: UInt32 {
         switch self {
-        case .paper: return 0x2B2622
-        case .sepia: return 0x46372A
-        case .sage: return 0x2D392C
-        case .dusk: return 0xE3DACE
-        case .night: return 0xB8B1A7
+        case .white: return 0x1C1C1E
+        case .sepia: return 0x5B4636
+        case .gray: return 0xE5E5E7
+        case .black: return 0xD1D1D6
         }
     }
 
     var secondaryHex: UInt32 {
         switch self {
-        case .paper: return 0x9A9086
-        case .sepia: return 0x9A8264
-        case .sage: return 0x7C8978
-        case .dusk: return 0x8E857B
-        case .night: return 0x6B655F
+        case .white: return 0x8E8E93
+        case .sepia: return 0x9C8A74
+        case .gray: return 0xAEAEB2
+        case .black: return 0x8E8E93
         }
     }
 
     var accentHex: UInt32 {
         switch self {
-        case .paper: return 0xB9623F
-        case .sepia: return 0xA0522D
-        case .sage: return 0x5B7B54
-        case .dusk: return 0xE38B67
-        case .night: return 0xC77B5A
+        case .white, .sepia: return 0xC77E00
+        case .gray, .black: return 0xFFB52E
         }
     }
 
-    var isDark: Bool { self == .dusk || self == .night }
+    var isDark: Bool { self == .gray || self == .black }
     var background: Color { Color(hex: bgHex) }
     var foreground: Color { Color(hex: fgHex) }
     var secondary: Color { Color(hex: secondaryHex) }
@@ -109,11 +102,11 @@ enum ReaderFont: String, CaseIterable, Codable, Identifiable {
 }
 
 struct ReaderPrefs: Codable, Equatable {
-    var theme: ReaderTheme = .paper
-    var font: ReaderFont = .newYork
-    var fontSize: Double = 19
+    var theme: ReaderTheme = .white
+    var font: ReaderFont = .original
+    var fontSize: Double = 18
     var lineHeight: Double = 1.6
-    var margin: Double = 26
+    var margin: Double = 24
     var justify: Bool = true
     var hyphenate: Bool = true
     var paginated: Bool = true
@@ -149,8 +142,7 @@ struct ReaderPrefs: Codable, Equatable {
         mark.hl-blue { background: rgba(127, 174, 224, \(a)) !important; }
         mark.hl-pink { background: rgba(238, 143, 168, \(a)) !important; }
         mark.hl-underline { background: transparent !important; border-bottom: 2px solid \(accent); border-radius: 0; }
-        mark.has-note { text-decoration: underline dotted \(accent) !important; text-underline-offset: 3px; }
-        mark.hl-flash { background: rgba(255, 149, 0, 0.45) !important; }
+        mark.hl-flash { background: rgba(255, 181, 46, 0.5) !important; }
         """
     }
 }

@@ -3,13 +3,14 @@ import SwiftData
 import SwiftUI
 
 enum BookFormat: String, Codable, CaseIterable {
-    case epub, pdf, txt
+    case epub, pdf, txt, mobi
 
     var label: String {
         switch self {
         case .epub: return "EPUB"
         case .pdf: return "PDF"
         case .txt: return "Text"
+        case .mobi: return "Kindle"
         }
     }
 }
@@ -49,7 +50,7 @@ enum HighlightColor: String, CaseIterable, Identifiable, Codable {
         case .green: return UIColor(hex: 0x8CC084)
         case .blue: return UIColor(hex: 0x7FAEE0)
         case .pink: return UIColor(hex: 0xEE8FA8)
-        case .underline: return UIColor(hex: 0xC0694A)
+        case .underline: return UIColor(hex: 0xE39400)
         }
     }
 
@@ -72,7 +73,6 @@ final class Book {
     var pdfPage: Int = 0
     var statusRaw: String = ReadingStatus.unread.rawValue
     var finishedDate: Date?
-    var readingSeconds: Double = 0
     var summary: String = ""
     var publisher: String = ""
     var language: String = ""
@@ -131,7 +131,6 @@ final class Annotation {
     var endOffset: Int = 0
     var progress: Double = 0
     var text: String = ""
-    var note: String = ""
     var colorRaw: String = HighlightColor.yellow.rawValue
     var created: Date = Date()
     var pdfPage: Int = 0
@@ -168,17 +167,6 @@ final class BookCollection {
         self.id = UUID()
         self.name = name
         self.created = Date()
-    }
-}
-
-@Model
-final class ReadingDay {
-    @Attribute(.unique) var day: String = ""
-    var seconds: Double = 0
-
-    init(day: String) {
-        self.day = day
-        self.seconds = 0
     }
 }
 

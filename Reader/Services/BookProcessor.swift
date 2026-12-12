@@ -18,7 +18,7 @@ struct ProcessedBook: Sendable {
 
 /// Turns a local file into a book folder inside Application Support/Books.
 enum BookProcessor {
-    static let supportedExtensions = ["epub", "pdf", "txt", "text", "md", "markdown"]
+    static let supportedExtensions = ["epub", "pdf", "txt", "text", "md", "markdown", "mobi", "azw", "azw3", "prc", "kf8"]
 
     static func sniff(_ url: URL) -> BookFormat? {
         var isDir: ObjCBool = false
@@ -32,6 +32,7 @@ enum BookProcessor {
         let bytes = [UInt8](head)
         if bytes.starts(with: [0x25, 0x50, 0x44, 0x46]) { return .pdf }
         if bytes.starts(with: [0x50, 0x4B, 0x03, 0x04]) { return .epub }
+        if MobiConverter.isPalmDB(bytes) || ["mobi", "azw", "azw3", "prc", "kf8", "kfx"].contains(ext) { return .mobi }
         if ["txt", "text", "md", "markdown"].contains(ext) { return .txt }
         if !bytes.isEmpty, !bytes.contains(0) {
             let s = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -49,7 +50,7 @@ enum BookProcessor {
 
     static func process(fileAt url: URL, originalName: String) throws -> ProcessedBook {
         guard let format = sniff(url) else {
-            throw ReaderError("“\(originalName)” isn't a supported book. Use EPUB, PDF or TXT.")
+            throw ReaderError("“\(originalName)” isn't a supported book. Use EPUB, MOBI, AZW3, PDF or TXT.")
         }
         let id = UUID()
         let folderName = id.uuidString
@@ -62,6 +63,7 @@ enum BookProcessor {
             case .epub: result = try processEPUB(url, folder: folder, id: id, name: originalName)
             case .pdf: result = try processPDF(url, folder: folder, id: id, name: originalName)
             case .txt: result = try processText(url, folder: folder, id: id, name: originalName)
+            case .mobi: result = try MobiConverter.convert(file: url, into: folder, name: originalName)
             }
             return result
         } catch {

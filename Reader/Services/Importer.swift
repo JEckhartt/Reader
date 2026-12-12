@@ -137,6 +137,25 @@ final class BookImporter: ObservableObject {
         }
     }
 
+    /// Imports a file that's already downloaded to a private temp folder (deleted afterwards).
+    func importDownloaded(_ file: URL, name: String, context: ModelContext) async -> Bool {
+        busy = true
+        defer { busy = false }
+        do {
+            let processed = try await Task.detached(priority: .userInitiated) { () throws -> ProcessedBook in
+                defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+                return try BookProcessor.process(fileAt: file, originalName: name)
+            }.value
+            if let title = insert(processed, context: context) {
+                report(added: [title], failures: [])
+                return true
+            }
+        } catch {
+            show(error.localizedDescription)
+        }
+        return false
+    }
+
     private func insert(_ p: ProcessedBook, context: ModelContext) -> String? {
         let existing = (try? context.fetch(FetchDescriptor<Book>())) ?? []
         if existing.contains(where: { $0.title.lowercased() == p.title.lowercased() && $0.author.lowercased() == p.author.lowercased() && $0.format == p.format }) {
@@ -165,18 +184,4 @@ final class BookImporter: ObservableObject {
         }
     }
 
-    /// Imports anything dropped into Files › On My iPhone › Reader (root, Import/ and Inbox/).
-    func scanDropFolders(context: ModelContext) {
-        guard !busy else { return }
-        let fm = FileManager.default
-        let docs = BookStorage.documents
-        var found: [URL] = []
-        for dir in [docs, BookStorage.importFolder, docs.appendingPathComponent("Inbox")] {
-            guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey]) else { continue }
-            for item in items where BookProcessor.supportedExtensions.contains(item.pathExtension.lowercased()) {
-                found.append(item)
-            }
-        }
-        if !found.isEmpty { importFiles(found, context: context, deleteSources: true) }
-    }
 }
