@@ -40,8 +40,9 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            build 2>&1 | tee build.log | grep -E "error:|warning: .*deprecated|BUILD" || true
-          test -d build/Build/Products/Release-iphoneos/Reader.app
+            build > build.log 2>&1 || true
+          grep -E "error:|BUILD (SUCCEEDED|FAILED)" build.log | head -100 || true
+          test -x build/Build/Products/Release-iphoneos/Reader.app/Reader
 
       - name: Package IPA
         run: |
@@ -66,6 +67,7 @@ jobs:
       - name: Publish build log on failure
         if: failure()
         run: |
-          grep -E "error:" build.log | head -200 > errors.txt || true
+          grep -E "error:" build.log | sort -u | head -300 > errors.txt || true
+          echo "(no compiler errors found; see build.log)" >> errors.txt
           gh release delete build-log --yes --cleanup-tag || true
           gh release create build-log build.log errors.txt --target "$GITHUB_SHA" --prerelease --title "Build log (failed)" --notes "Failed build ${GITHUB_SHA::7}"
