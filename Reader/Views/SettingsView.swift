@@ -70,6 +70,7 @@ struct SettingsView: View {
             for u in items { try? fm.removeItem(at: u) }
         }
         try? fm.removeItem(at: fm.temporaryDirectory)
+        try? fm.removeItem(at: BookInfoFetcher.coversDirectory)
 
         if let id = Bundle.main.bundleIdentifier {
             UserDefaults.standard.removePersistentDomain(forName: id)

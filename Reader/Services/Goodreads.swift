@@ -35,11 +35,28 @@ final class WantToRead {
     var year: Int = 0
     var added: Date = Date()
     var goodreadsID: String = ""
+    // Filled in from Google Books / Open Library when the book is first opened.
+    var summary: String = ""
+    var categories: [String] = []
+    var publisher: String = ""
+    var published: String = ""
+    var language: String = ""
+    var rating: Double = 0
+    var ratingsCount: Int = 0
+    var hasCover: Bool = false
+    var foundOnline: Bool = false
+    var fetched: Date?
+
+    var coverURL: URL { BookInfoFetcher.coverURL(for: id) }
 
     init(title: String, author: String) {
         self.id = UUID()
         self.title = title
         self.author = author
+    }
+
+    func deleteCover() {
+        try? FileManager.default.removeItem(at: coverURL)
     }
 
     /// Removes entries for a book that has just been added to the library.
@@ -51,7 +68,7 @@ final class WantToRead {
         for w in list {
             let sameISBN = !w.isbn.isEmpty && w.isbn == book.isbn
             let sameTitle = GoodreadsImport.normalize(w.title) == t && authors.contains(GoodreadsImport.normalize(w.author))
-            if sameISBN || sameTitle { context.delete(w) }
+            if sameISBN || sameTitle { w.deleteCover(); context.delete(w) }
         }
     }
 }
@@ -123,7 +140,7 @@ enum GoodreadsImport {
 
         // Clear the history and the want-to-read list, then fill them from the file.
         for e in (try? context.fetch(FetchDescriptor<FinishedEntry>())) ?? [] { context.delete(e) }
-        for e in (try? context.fetch(FetchDescriptor<WantToRead>())) ?? [] { context.delete(e) }
+        for e in (try? context.fetch(FetchDescriptor<WantToRead>())) ?? [] { e.deleteCover(); context.delete(e) }
 
         let library = (try? context.fetch(FetchDescriptor<Book>())) ?? []
         var r = Result()

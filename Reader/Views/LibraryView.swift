@@ -516,6 +516,7 @@ struct WantToReadList: View {
     let search: String
     @Query(sort: \WantToRead.added, order: .reverse) private var list: [WantToRead]
     @Environment(\.modelContext) private var context
+    @State private var opened: WantToRead?
 
     private var shown: [WantToRead] {
         let q = search.trimmed.lowercased()
@@ -534,11 +535,9 @@ struct WantToReadList: View {
                 .padding(.horizontal)
             LazyVStack(spacing: 0) {
                 ForEach(shown) { w in
+                    Button { opened = w } label: {
                     HStack(spacing: 14) {
-                        GeneratedCover(title: w.title, author: w.author)
-                            .aspectRatio(2.0 / 3.0, contentMode: .fit)
-                            .frame(width: 46)
-                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        WantCover(item: w).frame(width: 46)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(w.title).font(.body.weight(.medium)).lineLimit(2)
                             Text(w.author.isEmpty ? "Unknown author" : w.author).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
@@ -548,11 +547,15 @@ struct WantToReadList: View {
                             }
                         }
                         Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                     }
                     .padding(.vertical, 6)
                     .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                     .contextMenu {
                         Button(role: .destructive) {
+                            w.deleteCover()
                             context.delete(w)
                             try? context.save()
                         } label: { Label("Remove from Want to Read", systemImage: "minus.circle") }
@@ -561,6 +564,176 @@ struct WantToReadList: View {
                 }
             }
             .padding(.horizontal)
+            .sheet(item: $opened) { WantToReadDetail(item: $0) }
+        }
+    }
+}
+
+struct WantCover: View {
+    let item: WantToRead
+    var body: some View {
+        Color.clear
+            .aspectRatio(2.0 / 3.0, contentMode: .fit)
+            .overlay {
+                if item.hasCover, let img = CoverCache.shared.image(at: item.coverURL) {
+                    Image(uiImage: img).resizable().scaledToFill()
+                } else {
+                    GeneratedCover(title: item.title, author: item.author)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+    }
+}
+
+/// Overview of a Want to Read book. Looks the book up online the first time it's opened.
+struct WantToReadDetail: View {
+    @Bindable var item: WantToRead
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
+    @State private var loading = false
+    @State private var failed: String?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(spacing: 0) {
+                        WantCover(item: item).frame(width: 128).shadow(color: .black.opacity(0.35), radius: 16, y: 10)
+                        Text(item.title).font(.title2.weight(.heavy)).multilineTextAlignment(.center).padding(.top, 18)
+                        Text(item.author.isEmpty ? "Unknown author" : item.author).foregroundStyle(Color.accentColor).padding(.top, 4)
+                        if !item.series.isEmpty {
+                            Text(item.series).font(.subheadline).foregroundStyle(.secondary).padding(.top, 2)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 8)
+
+                    facts.padding(.horizontal).padding(.top, 20)
+
+                    if loading {
+                        HStack(spacing: 10) { ProgressView(); Text("Looking up this book…").foregroundStyle(.secondary) }
+                            .frame(maxWidth: .infinity).padding(.top, 28)
+                    } else if let failed {
+                        VStack(spacing: 10) {
+                            Text(failed).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                            Button("Try Again") { Task { await load(force: true) } }
+                        }
+                        .frame(maxWidth: .infinity).padding(.top, 28).padding(.horizontal)
+                    } else if item.fetched != nil && !item.foundOnline {
+                        Text("No information found online for this book.")
+                            .foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 28)
+                    }
+
+                    if !item.summary.isEmpty {
+                        block("About") { Text(item.summary).foregroundStyle(.secondary).lineSpacing(3).textSelection(.enabled) }
+                    }
+                    if !item.categories.isEmpty {
+                        block("Categories") {
+                            FlowLayout(spacing: 8) {
+                                ForEach(item.categories, id: \.self) { c in
+                                    Text(c).font(.subheadline).padding(.horizontal, 12).padding(.vertical, 6)
+                                        .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                                }
+                            }
+                        }
+                    }
+                    detailsCard
+                    if item.fetched != nil && item.foundOnline {
+                        Text("Information from Google Books and Open Library.")
+                            .font(.caption).foregroundStyle(.secondary).padding(.horizontal).padding(.top, 16)
+                    }
+                }
+                .padding(.bottom, 32)
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("Close")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button { Task { await load(force: true) } } label: { Label("Look Up Again", systemImage: "arrow.clockwise") }
+                        Button(role: .destructive) {
+                            item.deleteCover()
+                            context.delete(item)
+                            try? context.save()
+                            dismiss()
+                        } label: { Label("Remove from Want to Read", systemImage: "minus.circle") }
+                    } label: { Image(systemName: "ellipsis") }
+                    .accessibilityLabel("More")
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .task { await load(force: false) }
+        }
+    }
+
+    private func load(force: Bool) async {
+        guard force || item.fetched == nil, !loading else { return }
+        loading = true
+        failed = nil
+        do {
+            try await BookInfoFetcher.fetch(item)
+        } catch {
+            failed = "Couldn't look up this book. Check your connection."
+        }
+        loading = false
+    }
+
+    private var facts: some View {
+        let cells: [(String, String)] = [
+            ("PAGES", item.pages > 0 ? "\(item.pages)" : "—"),
+            ("YEAR", item.year > 0 ? String(item.year) : "—"),
+            ("RATING", item.rating > 0 ? String(format: "%.1f", item.rating) : "—"),
+            ("LANGUAGE", item.language.isEmpty ? "—" : OPFMetadata.languageName(item.language)),
+        ]
+        return HStack(spacing: 0) {
+            ForEach(Array(cells.enumerated()), id: \.offset) { i, c in
+                if i > 0 { Divider().frame(height: 30) }
+                VStack(spacing: 3) {
+                    Text(c.0).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+                    Text(c.1).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.vertical, 12)
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func block<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline)
+            content()
+        }
+        .padding(.horizontal)
+        .padding(.top, 22)
+    }
+
+    @ViewBuilder private var detailsCard: some View {
+        let rows: [(String, String)] = [
+            ("Publisher", item.publisher),
+            ("Published", item.published),
+            ("Ratings", item.ratingsCount > 0 ? "\(item.ratingsCount) on Google Books" : ""),
+            ("ISBN", item.isbn),
+            ("Added on Goodreads", item.added.formatted(date: .abbreviated, time: .omitted)),
+        ].filter { !$0.1.isEmpty }
+        block("Details") {
+            VStack(spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { i, r in
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(r.0).foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        Text(r.1).multilineTextAlignment(.trailing).textSelection(.enabled)
+                    }
+                    .font(.subheadline)
+                    .padding(.vertical, 12)
+                    if i < rows.count - 1 { Divider() }
+                }
+            }
+            .padding(.horizontal, 16)
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
     }
 }
