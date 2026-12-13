@@ -59,8 +59,6 @@ enum BookInfoFetcher {
             info.published = v["publishedDate"] as? String ?? ""
             info.language = v["language"] as? String ?? ""
             info.pages = v["pageCount"] as? Int ?? 0
-            info.rating = (v["averageRating"] as? NSNumber)?.doubleValue ?? 0
-            info.ratingsCount = v["ratingsCount"] as? Int ?? 0
             if let links = v["imageLinks"] as? [String: Any],
                let s = (links["thumbnail"] as? String) ?? (links["smallThumbnail"] as? String) {
                 info.googleThumbnail = URL(string: s.replacingOccurrences(of: "http://", with: "https://"))
@@ -110,11 +108,6 @@ enum BookInfoFetcher {
         info.summary = cleanOpenLibraryText(desc)
         let subjects = (work["subjects"] as? [String]) ?? []
         info.categories = Array(subjects.filter { !$0.contains("(") && !$0.contains(",") && $0.count <= 30 }.prefix(6))
-        if let r = URL(string: "https://openlibrary.org\(workKey)/ratings.json"), let rj = await json(r),
-           let summary = rj["summary"] as? [String: Any] {
-            info.rating = (summary["average"] as? NSNumber)?.doubleValue ?? 0
-            info.ratingsCount = summary["count"] as? Int ?? 0
-        }
         info.sources = ["Open Library"]
         return info
     }
@@ -151,7 +144,6 @@ enum BookInfoFetcher {
             if info.publisher.isEmpty { info.publisher = g.publisher }
             if info.published.isEmpty { info.published = g.published }
             if info.language.isEmpty { info.language = g.language }
-            if info.rating == 0 && g.rating > 0 { info.rating = g.rating; info.ratingsCount = g.ratingsCount; used = true }
             info.googleThumbnail = g.googleThumbnail
             if used { info.sources.append("Google Books") }
         }
@@ -170,8 +162,8 @@ enum BookInfoFetcher {
         w.published = info.published
         w.language = info.language
         if w.pages == 0 { w.pages = info.pages }
-        w.rating = info.rating
-        w.ratingsCount = info.ratingsCount
+        w.rating = 0
+        w.ratingsCount = 0
         w.fetched = Date()
         w.sources = info.sources.joined(separator: " and ")
         w.foundOnline = !info.sources.isEmpty || w.hasCover

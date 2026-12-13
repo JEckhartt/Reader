@@ -685,7 +685,6 @@ struct WantToReadDetail: View {
         let cells: [(String, String)] = [
             ("PAGES", item.pages > 0 ? "\(item.pages)" : "—"),
             ("YEAR", item.year > 0 ? String(item.year) : "—"),
-            ("RATING", item.rating > 0 ? String(format: "%.1f", item.rating) : "—"),
             ("LANGUAGE", item.language.isEmpty ? "—" : OPFMetadata.languageName(item.language)),
         ]
         return HStack(spacing: 0) {
@@ -715,7 +714,6 @@ struct WantToReadDetail: View {
         let rows: [(String, String)] = [
             ("Publisher", item.publisher),
             ("Published", item.published),
-            ("Ratings", item.ratingsCount > 0 ? "\(item.ratingsCount)" : ""),
             ("ISBN", item.isbn),
             ("Added on Goodreads", item.added.formatted(date: .abbreviated, time: .omitted)),
         ].filter { !$0.1.isEmpty }
