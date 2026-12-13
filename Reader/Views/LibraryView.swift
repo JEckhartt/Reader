@@ -641,7 +641,7 @@ struct WantToReadDetail: View {
                     }
                     detailsCard
                     if item.fetched != nil && item.foundOnline {
-                        Text("Information from Google Books and Open Library.")
+                        Text(item.sources.isEmpty ? "Cover from Open Library." : "Information from \(item.sources).")
                             .font(.caption).foregroundStyle(.secondary).padding(.horizontal).padding(.top, 16)
                     }
                 }
@@ -715,7 +715,7 @@ struct WantToReadDetail: View {
         let rows: [(String, String)] = [
             ("Publisher", item.publisher),
             ("Published", item.published),
-            ("Ratings", item.ratingsCount > 0 ? "\(item.ratingsCount) on Google Books" : ""),
+            ("Ratings", item.ratingsCount > 0 ? "\(item.ratingsCount)" : ""),
             ("ISBN", item.isbn),
             ("Added on Goodreads", item.added.formatted(date: .abbreviated, time: .omitted)),
         ].filter { !$0.1.isEmpty }

@@ -45,6 +45,7 @@ final class WantToRead {
     var ratingsCount: Int = 0
     var hasCover: Bool = false
     var foundOnline: Bool = false
+    var sources: String = ""
     var fetched: Date?
 
     var coverURL: URL { BookInfoFetcher.coverURL(for: id) }
