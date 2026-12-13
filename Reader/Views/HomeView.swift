@@ -102,7 +102,7 @@ struct EmptyLibrary: View {
         VStack(spacing: 14) {
             Image(systemName: "books.vertical").font(.system(size: 48)).foregroundStyle(.tertiary)
             Text("No books yet").font(.title3.weight(.semibold))
-            Text("Add EPUB, Kindle (MOBI/AZW3), PDF or TXT books from Files, a folder or a .zip archive.")
+            Text("Add EPUB, Kindle (MOBI/AZW3), PDF or TXT books from Files or a folder.")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             Button { app.showImport = true } label: { Label("Add Books", systemImage: "plus").padding(.horizontal, 8) }
                 .buttonStyle(.borderedProminent)

@@ -1,7 +1,6 @@
 import Foundation
 import SwiftData
 import SwiftUI
-import ZIPFoundation
 
 enum RemoteSource {
     static func resolve(_ input: String) -> URL? {
@@ -74,33 +73,11 @@ final class BookImporter: ObservableObject {
 
     @discardableResult
     func runImport(_ urls: [URL], context: ModelContext, deleteSources: Bool) async -> Int {
-        // ZIP archives: unpack and import everything inside like a folder.
-        let zips = urls.filter { $0.pathExtension.lowercased() == "zip" }
-        for zip in zips {
-            busy = true
-            progressText = "Unpacking “\(zip.lastPathComponent)”…"
-            do {
-                let dir = try await Task.detached(priority: .userInitiated) { () throws -> URL in
-                    let local = try BookImporter.copyIn(zip)
-                    defer { try? FileManager.default.removeItem(at: local.deletingLastPathComponent()) }
-                    let out = try BookStorage.makeTempDirectory()
-                    try FileManager.default.unzipItem(at: local, to: out)
-                    return out
-                }.value
-                await runFolderImport(dir, context: context, cleanup: true, displayName: zip.deletingPathExtension().lastPathComponent)
-            } catch {
-                show("Couldn't unpack “\(zip.lastPathComponent)”.")
-            }
-            if deleteSources { try? FileManager.default.removeItem(at: zip) }
-        }
-        let books = urls.filter { $0.pathExtension.lowercased() != "zip" }
-        guard !books.isEmpty else { busy = false; progressText = nil; return 0 }
-
         busy = true
         defer { busy = false; progressText = nil }
         var added: [String] = []
         var failures: [String] = []
-        for url in books {
+        for url in urls {
             do {
                 let processed = try await Task.detached(priority: .userInitiated) { () throws -> ProcessedBook in
                     let local = try BookImporter.copyIn(url)
@@ -188,16 +165,6 @@ final class BookImporter: ObservableObject {
     nonisolated static func collectBooks(in root: URL) -> [FolderItem] {
         let fm = FileManager.default
         var out: [FolderItem] = []
-        // Skip wrapper folders (e.g. a zip containing just "Calibre Library/").
-        var root = root
-        for _ in 0..<5 {
-            let kids = ((try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
-                .filter { !$0.lastPathComponent.hasPrefix(".") && $0.lastPathComponent != "__MACOSX" }
-            let dirs = kids.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
-            let hasBooks = kids.contains { BookProcessor.supportedExtensions.contains($0.pathExtension.lowercased()) }
-            guard dirs.count == 1, !hasBooks, dirs[0].pathExtension.lowercased() != "epub" else { break }
-            root = dirs[0]
-        }
         let rootPath = root.standardizedFileURL.path
         var coordError: NSError?
         var urls: [URL] = []
@@ -214,7 +181,6 @@ final class BookImporter: ObservableObject {
                 name = String(name.dropFirst().dropLast(7))
                 fileURL = u.deletingLastPathComponent().appendingPathComponent(name)
             }
-            if u.pathComponents.contains("__MACOSX") { continue }
             let ext = (name as NSString).pathExtension.lowercased()
             guard BookProcessor.supportedExtensions.contains(ext) else { continue }
             if (try? u.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true && ext != "epub" { continue }
@@ -227,16 +193,7 @@ final class BookImporter: ObservableObject {
             }
             out.append(FolderItem(url: fileURL, name: name, author: author))
         }
-        // Same book in several formats (Calibre keeps "Title - Author.epub/.azw3/.mobi" side by side): keep the best one.
-        let rank = ["epub": 0, "azw3": 1, "kf8": 1, "mobi": 2, "azw": 3, "prc": 4, "pdf": 5, "txt": 6, "md": 7, "markdown": 7, "text": 7]
-        var best: [String: FolderItem] = [:]
-        for item in out {
-            let key = item.url.deletingPathExtension().path.lowercased()
-            let r = rank[(item.name as NSString).pathExtension.lowercased()] ?? 9
-            if let cur = best[key], (rank[(cur.name as NSString).pathExtension.lowercased()] ?? 9) <= r { continue }
-            best[key] = item
-        }
-        return best.values.sorted { $0.url.path.localizedStandardCompare($1.url.path) == .orderedAscending }
+        return out.sorted { $0.url.path.localizedStandardCompare($1.url.path) == .orderedAscending }
     }
 
     func importFolder(_ folder: URL, context: ModelContext) {

@@ -24,15 +24,13 @@ struct ImportView: View {
                 }
                 Section {
                     Button(action: pickFiles) {
-                        row("Files", "Pick one or more books, or a .zip of a whole folder", "doc")
+                        row("Files", "Pick one or more books", "doc")
                     }
                     .disabled(importer.busy)
                     Button(action: pickFolder) {
                         row("Folder", "Import every book in a folder and all its subfolders", "folder")
                     }
                     .disabled(importer.busy)
-                } footer: {
-                    Text("If a cloud folder can't be opened, compress it in the Files app (long-press › Compress) and pick the .zip under Files instead.")
                 }
                 Section {
                     TextField("Paste a link", text: $link)
@@ -48,7 +46,7 @@ struct ImportView: View {
                     Text("A direct download link to a book file.")
                 }
                 Section {
-                    Text("Supported: EPUB, MOBI, AZW, AZW3, PDF, TXT and ZIP archives of books. DRM-protected and KFX books can't be opened. You can also share a book to Reader from any app.")
+                    Text("Supported: EPUB, MOBI, AZW, AZW3, PDF and TXT. DRM-protected and KFX books can't be opened. You can also share a book to Reader from any app.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
