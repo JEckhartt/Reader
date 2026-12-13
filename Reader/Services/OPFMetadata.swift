@@ -33,6 +33,10 @@ enum OPFMetadata {
         var publisher: String?
         var language: String?
         var metadata = BookMetadata()
+        /// Kobo Utilities "% Read" column, 0–100.
+        var percentRead: Double?
+        /// Kobo Utilities "Last Read" column.
+        var lastRead: Date?
     }
 
     static func parse(_ data: Data) -> Result? {
@@ -61,7 +65,10 @@ enum OPFMetadata {
         for c in meta.children(named: "contributor") {
             let name = c.cleanText
             guard !name.isEmpty else { continue }
-            m.contributors.append(.init(label: roleName(c.attr("role") ?? "ctb"), value: name))
+            let role = c.attr("role") ?? "ctb"
+            // Calibre stamps itself as book producer on every book.
+            if role == "bkp" && name.lowercased().hasPrefix("calibre") { continue }
+            m.contributors.append(.init(label: roleName(role), value: name))
         }
         if !m.authors.isEmpty { r.author = m.authors.prefix(3).joined(separator: " & ") }
 
@@ -124,6 +131,9 @@ enum OPFMetadata {
                 if !s.isEmpty, s != "{}", s != "[]" { m.other.append(.init(label: prettyMetaName(name), value: s)) }
             default:
                 if name.hasPrefix("calibre:user_metadata:") {
+                    let key = String(name.dropFirst("calibre:user_metadata:".count)).lowercased()
+                    if key.contains("percent_read"), let n = rawValue(content) as? NSNumber { r.percentRead = n.doubleValue }
+                    if key.contains("last_read"), let raw = rawValue(content), let d = dateValue(raw) { r.lastRead = d }
                     if let f = customColumn(content, key: String(name.dropFirst("calibre:user_metadata:".count))) {
                         m.custom.append(f)
                     }
@@ -151,6 +161,39 @@ enum OPFMetadata {
             return customField(col, key: key)
         }
     }
+
+    private static func rawValue(_ json: String) -> Any? {
+        guard let data = json.data(using: .utf8),
+              let col = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let v = col["#value#"], !(v is NSNull) else { return nil }
+        return v
+    }
+
+    /// "eng" / "en" / "en-US" → "English" / "English (United States)".
+    static func languageName(_ code: String) -> String {
+        let english = Locale(identifier: "en")
+        let parts = code.split(separator: ",").map { $0.trimmed }.filter { !$0.isEmpty }
+        return parts.map { raw -> String in
+            let pieces = raw.replacingOccurrences(of: "_", with: "-").split(separator: "-").map(String.init)
+            guard var lang = pieces.first?.lowercased() else { return raw }
+            lang = iso639_2[lang] ?? lang
+            let id = ([lang] + pieces.dropFirst()).joined(separator: "-")
+            if let name = english.localizedString(forIdentifier: id), name.lowercased() != id.lowercased() { return name }
+            if let name = english.localizedString(forLanguageCode: lang), name.lowercased() != lang { return name }
+            return raw
+        }.joined(separator: ", ")
+    }
+
+    private static let iso639_2: [String: String] = [
+        "eng": "en", "dut": "nl", "nld": "nl", "ger": "de", "deu": "de", "fre": "fr", "fra": "fr",
+        "spa": "es", "ita": "it", "por": "pt", "swe": "sv", "nor": "no", "nob": "nb", "nno": "nn",
+        "dan": "da", "fin": "fi", "pol": "pl", "rus": "ru", "jpn": "ja", "chi": "zh", "zho": "zh",
+        "kor": "ko", "ara": "ar", "tur": "tr", "gre": "el", "ell": "el", "cze": "cs", "ces": "cs",
+        "hun": "hu", "rum": "ro", "ron": "ro", "ukr": "uk", "heb": "he", "hin": "hi", "ind": "id",
+        "ice": "is", "isl": "is", "gle": "ga", "wel": "cy", "cym": "cy", "lat": "la", "afr": "af",
+        "cat": "ca", "slo": "sk", "slk": "sk", "slv": "sl", "hrv": "hr", "srp": "sr", "bul": "bg",
+        "est": "et", "lav": "lv", "lit": "lt", "vie": "vi", "tha": "th", "fry": "fy", "epo": "eo",
+    ]
 
     private static func customColumn(_ json: String, key: String) -> BookMetadata.Field? {
         guard let data = json.data(using: .utf8),

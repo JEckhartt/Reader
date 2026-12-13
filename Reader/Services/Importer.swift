@@ -138,6 +138,14 @@ final class BookImporter: ObservableObject {
         book.fileSize = p.fileSize
         book.hasCover = p.hasCover || sidecar?.hasCover == true
         if let m = sidecar?.metadata, !m.isEmpty { book.extraMetadata = m }
+        if let pct = sidecar?.percentRead {
+            if pct >= 100 {
+                book.status = .finished
+                book.finishedDate = sidecar?.lastRead ?? Date()
+            } else if pct > 0 {
+                book.status = .reading
+            }
+        }
         context.insert(book)
         try? context.save()
         return title
@@ -251,6 +259,8 @@ struct Sidecar: Sendable {
     var publisher: String?
     var language: String?
     var metadata: BookMetadata?
+    var percentRead: Double?
+    var lastRead: Date?
     var hasCover = false
 
     /// Reads metadata.opf / cover.jpg from the book's folder. The cover is saved into the
@@ -268,6 +278,8 @@ struct Sidecar: Sendable {
             out.publisher = opf.publisher
             out.language = opf.language
             out.metadata = opf.metadata
+            out.percentRead = opf.percentRead
+            out.lastRead = opf.lastRead
         }
 
         for name in ["cover.jpg", "cover.jpeg", "cover.png"] {

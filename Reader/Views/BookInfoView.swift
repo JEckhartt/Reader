@@ -47,7 +47,7 @@ struct BookInfoView: View {
                     LabeledContent("Added", value: book.dateAdded.formatted(date: .abbreviated, time: .omitted))
                     if let d = book.lastOpened { LabeledContent("Last read", value: d.formatted(.relative(presentation: .named))) }
                     if !book.publisher.isEmpty { LabeledContent("Publisher", value: book.publisher) }
-                    if !book.language.isEmpty { LabeledContent("Language", value: book.language) }
+                    if !book.language.isEmpty { LabeledContent("Language", value: OPFMetadata.languageName(book.language)) }
                     LabeledContent("Highlights", value: "\(book.highlights.count)")
                     LabeledContent("Bookmarks", value: "\(book.bookmarks.count)")
                 }
