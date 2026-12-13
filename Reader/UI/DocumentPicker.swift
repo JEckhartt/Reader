@@ -11,6 +11,7 @@ final class DocumentPicker: NSObject, UIDocumentPickerDelegate {
     static var bookTypes: [UTType] {
         var t: [UTType] = [.epub, .pdf, .plainText, .text]
         if let m = UTType("com.amazon.mobi") { t.append(m) }
+        t.append(.zip)
         for ext in ["mobi", "azw", "azw3", "prc", "kf8"] { if let u = UTType(filenameExtension: ext) { t.append(u) } }
         t.append(.data)
         return t
@@ -26,7 +27,7 @@ final class DocumentPicker: NSObject, UIDocumentPickerDelegate {
     }
 
     func presentFolder(completion: @escaping (URL) -> Void) {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: true)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
         picker.allowsMultipleSelection = false
         picker.delegate = self
         self.completion = { urls in if let u = urls.first { completion(u) } }

@@ -31,7 +31,7 @@ enum BookProcessor {
         let head = handle.readData(ofLength: 4096)
         let bytes = [UInt8](head)
         if bytes.starts(with: [0x25, 0x50, 0x44, 0x46]) { return .pdf }
-        if bytes.starts(with: [0x50, 0x4B, 0x03, 0x04]) { return .epub }
+        if bytes.starts(with: [0x50, 0x4B, 0x03, 0x04]) { return ext == "zip" ? nil : .epub }
         if MobiConverter.isPalmDB(bytes) || ["mobi", "azw", "azw3", "prc", "kf8", "kfx"].contains(ext) { return .mobi }
         if ["txt", "text", "md", "markdown"].contains(ext) { return .txt }
         if !bytes.isEmpty, !bytes.contains(0) {

@@ -6,7 +6,6 @@ struct ReaderApp: App {
     @StateObject private var app = AppState()
     @StateObject private var settings = ReaderSettings.shared
     @StateObject private var importer = BookImporter()
-    @StateObject private var drive = GoogleDrive.shared
 
     var body: some Scene {
         WindowGroup {
@@ -14,7 +13,6 @@ struct ReaderApp: App {
                 .environmentObject(app)
                 .environmentObject(settings)
                 .environmentObject(importer)
-                .environmentObject(drive)
         }
         .modelContainer(for: [Book.self, Annotation.self, BookCollection.self])
     }
@@ -40,7 +38,6 @@ struct RootView: View {
     @EnvironmentObject private var app: AppState
     @EnvironmentObject private var importer: BookImporter
     @EnvironmentObject private var settings: ReaderSettings
-    @EnvironmentObject private var drive: GoogleDrive
     @Environment(\.modelContext) private var context
     @AppStorage("appearance") private var appearance = 0
 
@@ -62,14 +59,12 @@ struct RootView: View {
         .sheet(isPresented: $app.showImport) {
             ImportView()
                 .environmentObject(importer)
-                .environmentObject(drive)
                 .environmentObject(app)
                 .environment(\.modelContext, context)
         }
         .sheet(isPresented: $app.showSettings) {
             SettingsView()
                 .environmentObject(settings)
-                .environmentObject(drive)
                 .environment(\.modelContext, context)
         }
         .overlay(alignment: .bottom) { ToastView() }

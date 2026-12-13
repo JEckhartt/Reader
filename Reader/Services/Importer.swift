@@ -1,35 +1,14 @@
 import Foundation
 import SwiftData
 import SwiftUI
+import ZIPFoundation
 
 enum RemoteSource {
-    static func driveID(from url: URL) -> String? {
-        let comps = url.pathComponents
-        if let i = comps.firstIndex(of: "d"), i + 1 < comps.count { return comps[i + 1] }
-        if let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "id" })?.value {
-            return q
-        }
-        return nil
-    }
-
     static func resolve(_ input: String) -> URL? {
         var s = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return nil }
         if !s.lowercased().hasPrefix("http") { s = "https://" + s }
-        guard let url = URL(string: s), let host = url.host?.lowercased() else { return nil }
-        if host == "docs.google.com", url.path.contains("/document/"), let id = driveID(from: url) {
-            return URL(string: "https://docs.google.com/document/d/\(id)/export?format=epub")
-        }
-        if host.hasSuffix("drive.google.com") || host == "drive.usercontent.google.com" || (host == "docs.google.com" && url.path.contains("/file/")),
-           let id = driveID(from: url) {
-            return URL(string: "https://drive.usercontent.google.com/download?id=\(id)&export=download&confirm=t")
-        }
-        if host.hasSuffix("dropbox.com"), var c = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-            var items = (c.queryItems ?? []).filter { $0.name != "dl" }
-            items.append(URLQueryItem(name: "dl", value: "1"))
-            c.queryItems = items
-            return c.url
-        }
+        guard let url = URL(string: s), url.host != nil else { return nil }
         return url
     }
 
@@ -38,7 +17,7 @@ enum RemoteSource {
         request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
         let (tmp, response) = try await URLSession.shared.download(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            throw ReaderError("Download failed (HTTP \(http.statusCode)). Is the file shared publicly?")
+            throw ReaderError("Download failed (HTTP \(http.statusCode)).")
         }
         var name = response.suggestedFilename ?? url.lastPathComponent
         if name.isEmpty || name == "download" || name == "export" { name = "Book" }
@@ -46,7 +25,7 @@ enum RemoteSource {
         let dest = dir.appendingPathComponent(name)
         try FileManager.default.moveItem(at: tmp, to: dest)
         if (response.mimeType ?? "").contains("html") && BookProcessor.sniff(dest) != .epub && BookProcessor.sniff(dest) != .pdf {
-            throw ReaderError("That link opened a web page, not a file. For Google Drive, set sharing to “Anyone with the link”.")
+            throw ReaderError("That link opened a web page, not a book file.")
         }
         return (dest, name)
     }
@@ -95,11 +74,33 @@ final class BookImporter: ObservableObject {
 
     @discardableResult
     func runImport(_ urls: [URL], context: ModelContext, deleteSources: Bool) async -> Int {
+        // ZIP archives: unpack and import everything inside like a folder.
+        let zips = urls.filter { $0.pathExtension.lowercased() == "zip" }
+        for zip in zips {
+            busy = true
+            progressText = "Unpacking “\(zip.lastPathComponent)”…"
+            do {
+                let dir = try await Task.detached(priority: .userInitiated) { () throws -> URL in
+                    let local = try BookImporter.copyIn(zip)
+                    defer { try? FileManager.default.removeItem(at: local.deletingLastPathComponent()) }
+                    let out = try BookStorage.makeTempDirectory()
+                    try FileManager.default.unzipItem(at: local, to: out)
+                    return out
+                }.value
+                await runFolderImport(dir, context: context, cleanup: true, displayName: zip.deletingPathExtension().lastPathComponent)
+            } catch {
+                show("Couldn't unpack “\(zip.lastPathComponent)”.")
+            }
+            if deleteSources { try? FileManager.default.removeItem(at: zip) }
+        }
+        let books = urls.filter { $0.pathExtension.lowercased() != "zip" }
+        guard !books.isEmpty else { busy = false; progressText = nil; return 0 }
+
         busy = true
         defer { busy = false; progressText = nil }
         var added: [String] = []
         var failures: [String] = []
-        for url in urls {
+        for url in books {
             do {
                 let processed = try await Task.detached(priority: .userInitiated) { () throws -> ProcessedBook in
                     let local = try BookImporter.copyIn(url)
@@ -140,25 +141,6 @@ final class BookImporter: ObservableObject {
             show(error.localizedDescription)
             return false
         }
-    }
-
-    /// Imports a file that's already downloaded to a private temp folder (deleted afterwards).
-    func importDownloaded(_ file: URL, name: String, context: ModelContext) async -> Bool {
-        busy = true
-        defer { busy = false; progressText = nil }
-        do {
-            let processed = try await Task.detached(priority: .userInitiated) { () throws -> ProcessedBook in
-                defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-                return try BookProcessor.process(fileAt: file, originalName: name)
-            }.value
-            if let title = insert(processed, context: context) {
-                report(added: [title], failures: [])
-                return true
-            }
-        } catch {
-            show(error.localizedDescription)
-        }
-        return false
     }
 
     private func insert(_ p: ProcessedBook, context: ModelContext, authorFallback: String? = nil, quiet: Bool = false) -> String? {
@@ -206,6 +188,16 @@ final class BookImporter: ObservableObject {
     nonisolated static func collectBooks(in root: URL) -> [FolderItem] {
         let fm = FileManager.default
         var out: [FolderItem] = []
+        // Skip wrapper folders (e.g. a zip containing just "Calibre Library/").
+        var root = root
+        for _ in 0..<5 {
+            let kids = ((try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
+                .filter { !$0.lastPathComponent.hasPrefix(".") && $0.lastPathComponent != "__MACOSX" }
+            let dirs = kids.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+            let hasBooks = kids.contains { BookProcessor.supportedExtensions.contains($0.pathExtension.lowercased()) }
+            guard dirs.count == 1, !hasBooks, dirs[0].pathExtension.lowercased() != "epub" else { break }
+            root = dirs[0]
+        }
         let rootPath = root.standardizedFileURL.path
         var coordError: NSError?
         var urls: [URL] = []
@@ -222,6 +214,7 @@ final class BookImporter: ObservableObject {
                 name = String(name.dropFirst().dropLast(7))
                 fileURL = u.deletingLastPathComponent().appendingPathComponent(name)
             }
+            if u.pathComponents.contains("__MACOSX") { continue }
             let ext = (name as NSString).pathExtension.lowercased()
             guard BookProcessor.supportedExtensions.contains(ext) else { continue }
             if (try? u.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true && ext != "epub" { continue }
@@ -234,29 +227,37 @@ final class BookImporter: ObservableObject {
             }
             out.append(FolderItem(url: fileURL, name: name, author: author))
         }
-        return out.sorted { $0.url.path.localizedStandardCompare($1.url.path) == .orderedAscending }
+        // Same book in several formats (Calibre keeps "Title - Author.epub/.azw3/.mobi" side by side): keep the best one.
+        let rank = ["epub": 0, "azw3": 1, "kf8": 1, "mobi": 2, "azw": 3, "prc": 4, "pdf": 5, "txt": 6, "md": 7, "markdown": 7, "text": 7]
+        var best: [String: FolderItem] = [:]
+        for item in out {
+            let key = item.url.deletingPathExtension().path.lowercased()
+            let r = rank[(item.name as NSString).pathExtension.lowercased()] ?? 9
+            if let cur = best[key], (rank[(cur.name as NSString).pathExtension.lowercased()] ?? 9) <= r { continue }
+            best[key] = item
+        }
+        return best.values.sorted { $0.url.path.localizedStandardCompare($1.url.path) == .orderedAscending }
     }
 
     func importFolder(_ folder: URL, context: ModelContext) {
         busy = true
         progressText = "Scanning “\(folder.lastPathComponent)”…"
-        Task { await runFolderImport(folder, context: context) }
+        Task { await runFolderImport(folder, context: context, cleanup: false, displayName: folder.lastPathComponent) }
     }
 
-    private func runFolderImport(_ folder: URL, context: ModelContext) async {
+    private func runFolderImport(_ folder: URL, context: ModelContext, cleanup: Bool, displayName: String) async {
         busy = true
-        progressText = "Scanning folder…"
+        progressText = "Scanning “\(displayName)”…"
         let accessing = folder.startAccessingSecurityScopedResource()
         defer {
             if accessing { folder.stopAccessingSecurityScopedResource() }
-            // The picker hands over a private copy of the folder; remove it once imported.
-            if DocumentPicker.isOwnCopy(folder) { try? FileManager.default.removeItem(at: folder) }
+            if cleanup { try? FileManager.default.removeItem(at: folder) }
             busy = false
             progressText = nil
         }
         let items = await Task.detached(priority: .userInitiated) { BookImporter.collectBooks(in: folder) }.value
         guard !items.isEmpty else {
-            show("No books found in “\(folder.lastPathComponent)”.")
+            show("No books found in “\(displayName)”.")
             return
         }
         var added = 0, duplicates = 0, failed = 0
@@ -269,55 +270,6 @@ final class BookImporter: ObservableObject {
                     return try BookProcessor.process(fileAt: local, originalName: item.name)
                 }.value
                 if insert(processed, context: context, authorFallback: item.author, quiet: true) != nil { added += 1 } else { duplicates += 1 }
-            } catch {
-                failed += 1
-            }
-        }
-        var parts = ["Added \(added) book\(added == 1 ? "" : "s")"]
-        if duplicates > 0 { parts.append("\(duplicates) already in library") }
-        if failed > 0 { parts.append("\(failed) couldn't be opened") }
-        show(parts.joined(separator: " · "))
-    }
-
-    /// Imports every book in a Google Drive folder and all its subfolders.
-    func importDriveFolder(id: String, name: String, drive: GoogleDrive, context: ModelContext) async {
-        guard !busy else { return }
-        busy = true
-        progressText = "Scanning “\(name)”…"
-        defer { busy = false; progressText = nil }
-        var queue: [(id: String, name: String, depth: Int, top: String?)] = [(id, name, 0, nil)]
-        var files: [(DriveFile, String?)] = []
-        do {
-            while !queue.isEmpty {
-                let f = queue.removeFirst()
-                let list = try await drive.list(.folder(id: f.id, name: f.name))
-                for item in list {
-                    if item.isFolder {
-                        if f.depth < 12 { queue.append((item.id, item.name, f.depth + 1, f.top ?? item.name)) }
-                    } else {
-                        files.append((item, f.top))
-                    }
-                }
-                progressText = "Scanning… \(files.count) books found"
-            }
-        } catch {
-            show(error.localizedDescription)
-            return
-        }
-        guard !files.isEmpty else {
-            show("No books found in “\(name)”.")
-            return
-        }
-        var added = 0, duplicates = 0, failed = 0
-        for (i, entry) in files.enumerated() {
-            progressText = "Importing \(i + 1) of \(files.count)…"
-            do {
-                let (url, fileName) = try await drive.download(entry.0)
-                let processed = try await Task.detached(priority: .userInitiated) { () throws -> ProcessedBook in
-                    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-                    return try BookProcessor.process(fileAt: url, originalName: fileName)
-                }.value
-                if insert(processed, context: context, authorFallback: entry.1, quiet: true) != nil { added += 1 } else { duplicates += 1 }
             } catch {
                 failed += 1
             }
