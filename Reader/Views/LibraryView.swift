@@ -82,9 +82,44 @@ struct LibraryView: View {
             }
         }
         let q = search.trimmed.lowercased()
-        return map.filter { q.isEmpty || $0.key.lowercased().contains(q) }
+        let list = map.filter { q.isEmpty || $0.key.lowercased().contains(q) }
             .map { BookGroup(name: $0.key, books: $0.value.sorted { $0.seriesIndex < $1.seriesIndex }) }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        func byName(_ a: BookGroup, _ b: BookGroup) -> Bool { a.name.localizedStandardCompare(b.name) == .orderedAscending }
+        func latest(_ g: BookGroup, _ date: (Book) -> Date) -> Date { g.books.map(date).max() ?? .distantPast }
+        func done(_ g: BookGroup) -> Double {
+            g.books.reduce(0) { $0 + ($1.status == .finished ? 1 : $1.progress) } / Double(max(g.books.count, 1))
+        }
+        switch sort {
+        case .recent:
+            return list.sorted { latest($0, { $0.lastOpened ?? $0.addedDate }) > latest($1, { $0.lastOpened ?? $0.addedDate }) }
+        case .added:
+            return list.sorted { latest($0, \.addedDate) > latest($1, \.addedDate) }
+        case .author:
+            return list.sorted {
+                let a = Self.mainAuthor($0.books), b = Self.mainAuthor($1.books)
+                let c = a.localizedStandardCompare(b)
+                return c == .orderedSame ? byName($0, $1) : c == .orderedAscending
+            }
+        case .progress:
+            return list.sorted { done($0) == done($1) ? byName($0, $1) : done($0) > done($1) }
+        case .title, .series:
+            return list.sorted(by: byName)
+        }
+    }
+
+    static func mainAuthor(_ books: [Book]) -> String {
+        let counts = Dictionary(grouping: books.map(\.displayAuthor), by: { $0 })
+        return counts.max { $0.value.count < $1.value.count }?.key ?? ""
+    }
+
+    private var groupSortLabel: String {
+        switch sort {
+        case .recent: return "recently read"
+        case .added: return "recently added"
+        case .author: return "author"
+        case .progress: return "progress"
+        case .title, .series: return "name"
+        }
     }
 
     private var visible: [Book] {
@@ -232,7 +267,7 @@ struct LibraryView: View {
             Text(search.isEmpty ? "No \(browse.label.lowercased()) yet." : "No matches.")
                 .foregroundStyle(.secondary).padding(.top, 60)
         } else {
-            Text("\(items.count) \(items.count == 1 ? browse.singular : browse.label.lowercased()) · sorted by name")
+            Text("\(items.count) \(items.count == 1 ? browse.singular : browse.label.lowercased()) · sorted by \(groupSortLabel)")
                 .font(.footnote).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal)
@@ -250,8 +285,8 @@ struct LibraryView: View {
                                 Text(g.name).font(.body.weight(browse == .series ? .semibold : .regular))
                                     .foregroundStyle(.primary).multilineTextAlignment(.leading)
                                 if browse == .series {
-                                    let authors = Dictionary(grouping: g.books.map(\.displayAuthor), by: { $0 })
-                                    if let top = authors.max(by: { $0.value.count < $1.value.count })?.key {
+                                    let top = Self.mainAuthor(g.books)
+                                    if !top.isEmpty {
                                         Text(top).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                                     }
                                     let read = g.books.filter { $0.status == .finished }.count
