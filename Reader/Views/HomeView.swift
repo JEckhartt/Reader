@@ -10,14 +10,11 @@ struct HomeView: View {
     @State private var collectionsBook: Book?
     @State private var deleteBook: Book?
     @State private var selection: Set<UUID>?
+    @State private var shownCard: UUID?
 
-    private var current: Book? {
-        books.filter { $0.status == .reading && $0.lastOpened != nil }
-            .max { ($0.lastOpened ?? .distantPast) < ($1.lastOpened ?? .distantPast) }
-    }
-
+    /// Books being read, most recently opened first. The Continue card pages through these.
     private var reading: [Book] {
-        books.filter { $0.status == .reading && $0.id != current?.id }
+        books.filter { $0.status == .reading }
             .sorted { ($0.lastOpened ?? .distantPast) > ($1.lastOpened ?? .distantPast) }
     }
 
@@ -44,21 +41,13 @@ struct HomeView: View {
                         EmptyLibrary()
                     } else {
                         VStack(spacing: 12) {
-                            if let book = current {
-                                ContinueCard(book: book) {
-                                    if !selection.toggle(book.id) { app.open(book) }
-                                }
-                                .selectionBadge(selection, book.id)
-                                .contextMenu { if selection == nil { menu(book) } }
-                            }
-                            GoalStrip()
+                            if !reading.isEmpty { continueCarousel(reading) }
+                            GoalStrip().padding(.horizontal)
                         }
-                        .padding(.horizontal)
                         shelf("Next in your series", nextInSeries, seeAll: {
                             browseRaw = LibraryBrowse.series.rawValue
                             app.tab = .library
                         })
-                        shelf("Reading", reading)
                         shelf("Recently Added", Array(books.sorted { $0.addedDate > $1.addedDate }.prefix(12)))
                         shelf("Unread", books.filter { $0.status == .unread })
                     }
@@ -79,6 +68,40 @@ struct HomeView: View {
     @ViewBuilder private func menu(_ book: Book) -> some View {
         BookMenu(book: book, infoBook: $infoBook, collectionsBook: $collectionsBook, deleteBook: $deleteBook) {
             selection = [book.id]
+        }
+    }
+
+    /// Swipe sideways through the books you're reading.
+    private func continueCarousel(_ list: [Book]) -> some View {
+        VStack(spacing: 10) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 12) {
+                    ForEach(list) { book in
+                        ContinueCard(book: book) {
+                            if !selection.toggle(book.id) { app.open(book) }
+                        }
+                        .selectionBadge(selection, book.id)
+                        .contextMenu { if selection == nil { menu(book) } }
+                        .containerRelativeFrame(.horizontal)
+                        .id(book.id)
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.viewAligned)
+            .scrollPosition(id: $shownCard)
+            .contentMargins(.horizontal, 16, for: .scrollContent)
+            if list.count > 1 {
+                let current = shownCard ?? list.first?.id
+                HStack(spacing: 7) {
+                    ForEach(list) { b in
+                        Circle()
+                            .fill(b.id == current ? Color.accentColor : Color.secondary.opacity(0.35))
+                            .frame(width: 7, height: 7)
+                    }
+                }
+                .accessibilityHidden(true)
+            }
         }
     }
 
