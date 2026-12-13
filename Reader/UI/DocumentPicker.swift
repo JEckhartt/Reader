@@ -25,6 +25,14 @@ final class DocumentPicker: NSObject, UIDocumentPickerDelegate {
         Self.topViewController()?.present(picker, animated: true)
     }
 
+    func presentFolder(completion: @escaping (URL) -> Void) {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
+        picker.allowsMultipleSelection = false
+        picker.delegate = self
+        self.completion = { urls in if let u = urls.first { completion(u) } }
+        Self.topViewController()?.present(picker, animated: true)
+    }
+
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         let c = completion
         completion = nil

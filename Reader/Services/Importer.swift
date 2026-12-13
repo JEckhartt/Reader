@@ -156,14 +156,16 @@ final class BookImporter: ObservableObject {
         return false
     }
 
-    private func insert(_ p: ProcessedBook, context: ModelContext) -> String? {
+    private func insert(_ p: ProcessedBook, context: ModelContext, authorFallback: String? = nil, quiet: Bool = false) -> String? {
+        var author = p.author
+        if author.trimmed.isEmpty, let f = authorFallback?.trimmed, !f.isEmpty { author = f }
         let existing = (try? context.fetch(FetchDescriptor<Book>())) ?? []
-        if existing.contains(where: { $0.title.lowercased() == p.title.lowercased() && $0.author.lowercased() == p.author.lowercased() && $0.format == p.format }) {
+        if existing.contains(where: { $0.title.lowercased() == p.title.lowercased() && $0.author.lowercased() == author.lowercased() && $0.format == p.format }) {
             try? FileManager.default.removeItem(at: BookStorage.booksDirectory.appendingPathComponent(p.folderName))
-            show("“\(p.title)” is already in your library.")
+            if !quiet { show("“\(p.title)” is already in your library.") }
             return nil
         }
-        let book = Book(id: p.id, title: p.title, author: p.author, format: p.format, folderName: p.folderName)
+        let book = Book(id: p.id, title: p.title, author: author, format: p.format, folderName: p.folderName)
         book.summary = p.summary
         book.publisher = p.publisher
         book.language = p.language
@@ -184,4 +186,136 @@ final class BookImporter: ObservableObject {
         }
     }
 
+
+    // MARK: Folder import
+
+    @Published var progressText: String?
+
+    struct FolderItem: Sendable {
+        let url: URL
+        let name: String
+        let author: String?
+    }
+
+    /// Recursively lists supported books. The name of the folder a book sits in is kept as an author fallback.
+    nonisolated static func collectBooks(in root: URL) -> [FolderItem] {
+        let fm = FileManager.default
+        var out: [FolderItem] = []
+        let rootPath = root.standardizedFileURL.path
+        var coordError: NSError?
+        var urls: [URL] = []
+        NSFileCoordinator().coordinate(readingItemAt: root, options: [.immediatelyAvailableMetadataOnly], error: &coordError) { dir in
+            guard let e = fm.enumerator(at: dir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsPackageDescendants]) else { return }
+            for case let u as URL in e { urls.append(u) }
+        }
+        for u in urls {
+            var name = u.lastPathComponent
+            var fileURL = u
+            if name.hasPrefix(".") {
+                // iCloud placeholder: ".Book.epub.icloud"
+                guard name.hasSuffix(".icloud") else { continue }
+                name = String(name.dropFirst().dropLast(7))
+                fileURL = u.deletingLastPathComponent().appendingPathComponent(name)
+            }
+            let ext = (name as NSString).pathExtension.lowercased()
+            guard BookProcessor.supportedExtensions.contains(ext) else { continue }
+            if (try? u.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true && ext != "epub" { continue }
+            // Author = first-level subfolder under the chosen folder (Author/Series/Book.epub → Author).
+            var author: String? = nil
+            let full = fileURL.standardizedFileURL.path
+            if full.hasPrefix(rootPath + "/") {
+                let rel = full.dropFirst(rootPath.count + 1).split(separator: "/")
+                if rel.count > 1 { author = String(rel[0]) }
+            }
+            out.append(FolderItem(url: fileURL, name: name, author: author))
+        }
+        return out.sorted { $0.url.path.localizedStandardCompare($1.url.path) == .orderedAscending }
+    }
+
+    func importFolder(_ folder: URL, context: ModelContext) {
+        Task { await runFolderImport(folder, context: context) }
+    }
+
+    private func runFolderImport(_ folder: URL, context: ModelContext) async {
+        busy = true
+        progressText = "Scanning folder…"
+        let accessing = folder.startAccessingSecurityScopedResource()
+        defer {
+            if accessing { folder.stopAccessingSecurityScopedResource() }
+            busy = false
+            progressText = nil
+        }
+        let items = await Task.detached(priority: .userInitiated) { BookImporter.collectBooks(in: folder) }.value
+        guard !items.isEmpty else {
+            show("No books found in “\(folder.lastPathComponent)”.")
+            return
+        }
+        var added = 0, duplicates = 0, failed = 0
+        for (i, item) in items.enumerated() {
+            progressText = "Importing \(i + 1) of \(items.count)…"
+            do {
+                let processed = try await Task.detached(priority: .userInitiated) { () throws -> ProcessedBook in
+                    let local = try BookImporter.copyIn(item.url)
+                    defer { try? FileManager.default.removeItem(at: local.deletingLastPathComponent()) }
+                    return try BookProcessor.process(fileAt: local, originalName: item.name)
+                }.value
+                if insert(processed, context: context, authorFallback: item.author, quiet: true) != nil { added += 1 } else { duplicates += 1 }
+            } catch {
+                failed += 1
+            }
+        }
+        var parts = ["Added \(added) book\(added == 1 ? "" : "s")"]
+        if duplicates > 0 { parts.append("\(duplicates) already in library") }
+        if failed > 0 { parts.append("\(failed) couldn't be opened") }
+        show(parts.joined(separator: " · "))
+    }
+
+    /// Imports every book in a Google Drive folder and all its subfolders.
+    func importDriveFolder(id: String, name: String, drive: GoogleDrive, context: ModelContext) async {
+        guard !busy else { return }
+        busy = true
+        progressText = "Scanning “\(name)”…"
+        defer { busy = false; progressText = nil }
+        var queue: [(id: String, name: String, depth: Int, top: String?)] = [(id, name, 0, nil)]
+        var files: [(DriveFile, String?)] = []
+        do {
+            while !queue.isEmpty {
+                let f = queue.removeFirst()
+                let list = try await drive.list(.folder(id: f.id, name: f.name))
+                for item in list {
+                    if item.isFolder {
+                        if f.depth < 12 { queue.append((item.id, item.name, f.depth + 1, f.top ?? item.name)) }
+                    } else {
+                        files.append((item, f.top))
+                    }
+                }
+                progressText = "Scanning… \(files.count) books found"
+            }
+        } catch {
+            show(error.localizedDescription)
+            return
+        }
+        guard !files.isEmpty else {
+            show("No books found in “\(name)”.")
+            return
+        }
+        var added = 0, duplicates = 0, failed = 0
+        for (i, entry) in files.enumerated() {
+            progressText = "Importing \(i + 1) of \(files.count)…"
+            do {
+                let (url, fileName) = try await drive.download(entry.0)
+                let processed = try await Task.detached(priority: .userInitiated) { () throws -> ProcessedBook in
+                    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+                    return try BookProcessor.process(fileAt: url, originalName: fileName)
+                }.value
+                if insert(processed, context: context, authorFallback: entry.1, quiet: true) != nil { added += 1 } else { duplicates += 1 }
+            } catch {
+                failed += 1
+            }
+        }
+        var parts = ["Added \(added) book\(added == 1 ? "" : "s")"]
+        if duplicates > 0 { parts.append("\(duplicates) already in library") }
+        if failed > 0 { parts.append("\(failed) couldn't be opened") }
+        show(parts.joined(separator: " · "))
+    }
 }

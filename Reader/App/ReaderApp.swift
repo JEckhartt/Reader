@@ -89,7 +89,7 @@ struct ToastView: View {
             if importer.busy {
                 HStack(spacing: 10) {
                     ProgressView()
-                    Text("Importing…")
+                    Text(importer.progressText ?? "Importing…").monospacedDigit()
                 }
                 .toastStyle()
             } else if let t = importer.toast {

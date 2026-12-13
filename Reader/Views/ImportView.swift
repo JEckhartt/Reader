@@ -18,7 +18,10 @@ struct ImportView: View {
                         row("Google Drive", drive.isSignedIn ? (drive.accountEmail ?? "Signed in") : "Sign in to browse your Drive", "externaldrive.badge.icloud")
                     }
                     Button(action: pickFiles) {
-                        row("Files", "iCloud Drive, On My iPhone and other locations", "folder")
+                        row("Files", "Pick one or more books", "doc")
+                    }
+                    Button(action: pickFolder) {
+                        row("Folder", "Import every book in a folder and all its subfolders", "folder")
                     }
                 }
                 Section {
@@ -68,6 +71,13 @@ struct ImportView: View {
         DocumentPicker.shared.present { urls in
             guard !urls.isEmpty else { return }
             importer.importFiles(urls, context: context, deleteSources: true)
+            dismiss()
+        }
+    }
+
+    private func pickFolder() {
+        DocumentPicker.shared.presentFolder { url in
+            importer.importFolder(url, context: context)
             dismiss()
         }
     }
@@ -195,10 +205,34 @@ struct DriveListView: View {
             }
         }
         .overlay { if loading { ProgressView() } }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if let folder = folderInfo {
+                    Button("Import All") {
+                        Task { await importer.importDriveFolder(id: folder.id, name: folder.name, drive: drive, context: context) }
+                    }
+                    .disabled(importer.busy || loading)
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if importer.busy, let p = importer.progressText {
+                HStack(spacing: 10) { ProgressView(); Text(p).monospacedDigit() }
+                    .font(.subheadline)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.bottom, 8)
+            }
+        }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
         .task(id: title) { await load() }
+    }
+
+    private var folderInfo: (id: String, name: String)? {
+        if case .folder(let id, let name) = location { return (id, name) }
+        return nil
     }
 
     private func icon(_ f: DriveFile) -> String {
