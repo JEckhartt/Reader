@@ -172,7 +172,7 @@ enum OPFMetadata {
     /// "eng" / "en" / "en-US" → "English" / "English (United States)".
     static func languageName(_ code: String) -> String {
         let english = Locale(identifier: "en")
-        let parts = code.split(separator: ",").map { $0.trimmed }.filter { !$0.isEmpty }
+        let parts = code.split(separator: ",").map { String($0).trimmed }.filter { !$0.isEmpty }
         return parts.map { raw -> String in
             let pieces = raw.replacingOccurrences(of: "_", with: "-").split(separator: "-").map(String.init)
             guard var lang = pieces.first?.lowercased() else { return raw }
