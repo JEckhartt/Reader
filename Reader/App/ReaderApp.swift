@@ -80,6 +80,9 @@ struct RootView: View {
                 importer.show("Couldn't open the selection: \(error.localizedDescription)")
             }
         }
+        .sheet(isPresented: $importer.showReport) {
+            if let r = importer.report { ImportReportView(report: r) }
+        }
         .sheet(isPresented: $app.showSettings) {
             SettingsView()
                 .environmentObject(settings)
@@ -117,7 +120,10 @@ struct ToastView: View {
                 .toastStyle()
             } else if let t = importer.toast {
                 Text(t).multilineTextAlignment(.center).toastStyle()
-                    .onTapGesture { importer.toast = nil }
+                    .onTapGesture {
+                        if importer.report != nil { importer.showReport = true }
+                        importer.toast = nil
+                    }
             }
         }
         .padding(.bottom, 64)
@@ -135,5 +141,54 @@ extension View {
             .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
             .padding(.horizontal, 24)
             .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+}
+
+struct ImportReportView: View {
+    let report: ImportReport
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if !report.failed.isEmpty {
+                    Section("Couldn't be opened (\(report.failed.count))") {
+                        ForEach(report.failed, id: \.self) { f in
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(f.path).font(.subheadline)
+                                Text(f.reason).font(.caption).foregroundStyle(.secondary)
+                            }
+                            .textSelection(.enabled)
+                        }
+                    }
+                }
+                if !report.already.isEmpty {
+                    Section("Already in library (\(report.already.count))") {
+                        ForEach(report.already, id: \.self) { p in
+                            Text(p).font(.subheadline).textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            .navigationTitle(report.folder)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .topBarLeading) {
+                    ShareLink(item: text) { Image(systemName: "square.and.arrow.up") }
+                }
+            }
+        }
+    }
+
+    private var text: String {
+        var out = ""
+        if !report.failed.isEmpty {
+            out += "Couldn't be opened:\n" + report.failed.map { "- \($0.path): \($0.reason)" }.joined(separator: "\n") + "\n\n"
+        }
+        if !report.already.isEmpty {
+            out += "Already in library:\n" + report.already.map { "- \($0)" }.joined(separator: "\n")
+        }
+        return out
     }
 }

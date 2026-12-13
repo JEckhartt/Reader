@@ -88,6 +88,8 @@ final class Book {
     var isbn: String = ""
     /// Path of the source file relative to the library folder (empty if not imported from it).
     var sourcePath: String = ""
+    /// Name of the file the book was imported from, e.g. "You Are Here.azw3".
+    var fileName: String = ""
     /// Total time spent reading, in seconds.
     var readingSeconds: Double = 0
 
@@ -154,6 +156,12 @@ final class Book {
         tags = m.tags
         calibreUUID = m.identifiers.first { $0.label == "UUID" }?.value ?? ""
         isbn = (m.identifiers.first { $0.label == "ISBN" }?.value ?? "").filter { $0.isNumber || $0 == "X" || $0 == "x" }
+    }
+
+    var sourceFileName: String {
+        if !fileName.isEmpty { return fileName }
+        if let last = sourcePath.split(separator: "/").last { return String(last) }
+        return ""
     }
 
     var displayAuthor: String { author.isEmpty ? "Unknown author" : author }

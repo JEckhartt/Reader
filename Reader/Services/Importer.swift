@@ -9,13 +9,16 @@ final class BookImporter: ObservableObject {
     /// Last import outcome, shown inside the Add Books sheet.
     @Published var lastResult: String?
     private var toastTask: Task<Void, Never>?
+    /// Details of the last folder import; the toast offers to show them.
+    @Published var report: ImportReport?
+    @Published var showReport = false
 
-    func show(_ message: String) {
+    func show(_ message: String, seconds: UInt64 = 6) {
         toast = message
         lastResult = message
         toastTask?.cancel()
         toastTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
             if !Task.isCancelled { self?.toast = nil }
         }
     }
@@ -56,7 +59,7 @@ final class BookImporter: ObservableObject {
                     defer { try? FileManager.default.removeItem(at: local.deletingLastPathComponent()) }
                     return try BookProcessor.process(fileAt: local, originalName: url.lastPathComponent)
                 }.value
-                if let title = insert(processed, context: context) { added.append(title) }
+                if let title = insert(processed, context: context, fileName: url.lastPathComponent) { added.append(title) }
                 if deleteSources { try? FileManager.default.removeItem(at: url) }
             } catch {
                 failures.append(error.localizedDescription)
@@ -71,7 +74,7 @@ final class BookImporter: ObservableObject {
     /// in that case the existing copy is linked to `sourcePath` if it wasn't yet.
     @discardableResult
     private func insert(_ p: ProcessedBook, context: ModelContext, authorFallback: String? = nil, sidecar: Sidecar? = nil,
-                        sourcePath: String = "", quiet: Bool = false) -> String? {
+                        sourcePath: String = "", fileName: String = "", quiet: Bool = false) -> String? {
         var author = p.author
         if let a = sidecar?.author, !a.isEmpty { author = a }
         if author.trimmed.isEmpty, let f = authorFallback?.trimmed, !f.isEmpty { author = f }
@@ -93,6 +96,7 @@ final class BookImporter: ObservableObject {
         book.fileSize = p.fileSize
         book.hasCover = p.hasCover || sidecar?.hasCover == true
         book.sourcePath = sourcePath
+        book.fileName = fileName
         if let sidecar { Self.applyKobo(sidecar, to: book) }
         context.insert(book)
         try? context.save()
@@ -251,9 +255,12 @@ final class BookImporter: ObservableObject {
         let existing = (try? context.fetch(FetchDescriptor<Book>())) ?? []
         let linked = Set(existing.map(\.sourcePath).filter { !$0.isEmpty })
         let removed = rescan ? LibraryFolder.removedPaths : []
-        var added = 0, already = 0, failed = 0
+        var added = 0
+        var rep = ImportReport(folder: displayName)
         let todo = items.filter { !linked.contains($0.relativePath) && !removed.contains($0.relativePath) }
-        already = items.count - todo.count
+        if !rescan {
+            rep.already = items.filter { linked.contains($0.relativePath) }.map(\.relativePath)
+        }
         for (i, item) in todo.enumerated() {
             progressText = "Importing \(i + 1) of \(todo.count)…"
             // Cheap check first: a Calibre book we already have (matched by UUID/ISBN/title) only gets linked.
@@ -264,7 +271,7 @@ final class BookImporter: ObservableObject {
                 probe.syncMetadataColumns()
                 if !probe.title.isEmpty, let dup = Self.duplicate(of: probe, in: existing) {
                     if dup.sourcePath.isEmpty { dup.sourcePath = item.relativePath }
-                    already += 1
+                    rep.already.append(item.relativePath)
                     continue
                 }
             }
@@ -277,20 +284,30 @@ final class BookImporter: ObservableObject {
                     return (processed, sidecar)
                 }.value
                 if insert(processed, context: context, authorFallback: item.author, sidecar: sidecar,
-                          sourcePath: item.relativePath, quiet: true) != nil { added += 1 } else { already += 1 }
+                          sourcePath: item.relativePath, fileName: item.name, quiet: true) != nil {
+                    added += 1
+                } else {
+                    rep.already.append(item.relativePath)
+                }
             } catch {
-                failed += 1
+                rep.failed.append(.init(path: item.relativePath, reason: error.localizedDescription))
             }
         }
         try? context.save()
-        if rescan && added == 0 && failed == 0 {
+        if rescan && added == 0 && rep.failed.isEmpty && rep.already.isEmpty {
             show("No new books in “\(displayName)”.")
             return
         }
         var parts = ["Added \(added) book\(added == 1 ? "" : "s")"]
-        if already > 0 && !rescan { parts.append("\(already) already in library") }
-        if failed > 0 { parts.append("\(failed) couldn't be opened") }
-        show(parts.joined(separator: " · "))
+        if !rep.already.isEmpty { parts.append("\(rep.already.count) already in library") }
+        if !rep.failed.isEmpty { parts.append("\(rep.failed.count) couldn't be opened") }
+        if rep.isEmpty {
+            report = nil
+            show(parts.joined(separator: " · "))
+        } else {
+            report = rep
+            show(parts.joined(separator: " · ") + "\nTap for details", seconds: 20)
+        }
     }
 
     // MARK: Refresh metadata
@@ -337,6 +354,18 @@ final class BookImporter: ObservableObject {
         if unlinked > 0 { msg += " · \(unlinked) not from the library folder" }
         show(msg)
     }
+}
+
+/// What a folder import skipped, by path inside the folder.
+struct ImportReport {
+    struct Failure: Hashable {
+        let path: String
+        let reason: String
+    }
+    let folder: String
+    var already: [String] = []
+    var failed: [Failure] = []
+    var isEmpty: Bool { already.isEmpty && failed.isEmpty }
 }
 
 /// The folder last picked with Import Folder, kept as a bookmark so it can be rescanned.

@@ -43,6 +43,10 @@ struct BookInfoView: View {
                     Picker("Status", selection: Binding(get: { book.status }, set: { LibraryActions.setStatus($0, for: book) })) {
                         ForEach(ReadingStatus.allCases) { Text($0.label).tag($0) }
                     }
+                    LabeledContent("File") {
+                        Text(book.sourceFileName.isEmpty ? book.format.label : "\(book.sourceFileName)")
+                            .multilineTextAlignment(.trailing).textSelection(.enabled)
+                    }
                     LabeledContent("Progress", value: book.percentText)
                     LabeledContent("Added", value: book.dateAdded.formatted(date: .abbreviated, time: .omitted))
                     if let d = book.lastOpened { LabeledContent("Last read", value: d.formatted(.relative(presentation: .named))) }
