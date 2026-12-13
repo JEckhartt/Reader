@@ -14,7 +14,7 @@ struct ReaderApp: App {
                 .environmentObject(settings)
                 .environmentObject(importer)
         }
-        .modelContainer(for: [Book.self, Annotation.self, BookCollection.self, ReadingDay.self])
+        .modelContainer(for: [Book.self, Annotation.self, BookCollection.self, ReadingDay.self, FinishedEntry.self])
     }
 }
 
@@ -103,6 +103,7 @@ struct RootView: View {
                 changed = true
             }
             if changed { try? context.save() }
+            FinishedLog.seedIfNeeded(context: context)
         }
         .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
     }

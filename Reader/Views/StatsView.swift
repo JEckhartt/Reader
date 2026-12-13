@@ -1,11 +1,17 @@
 import SwiftData
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct StatsView: View {
     @Query private var days: [ReadingDay]
     @Query private var books: [Book]
+    @Query(sort: \FinishedEntry.date, order: .reverse) private var finished: [FinishedEntry]
     @AppStorage("yearlyGoal") private var goal = 12
     @EnvironmentObject private var app: AppState
+    @EnvironmentObject private var importer: BookImporter
+    @Environment(\.modelContext) private var context
+    @State private var confirmImport = false
+    @State private var pickCSV = false
 
     private var calendar: Calendar { .current }
     private var thisYear: Int { calendar.component(.year, from: Date()) }
@@ -19,16 +25,13 @@ struct StatsView: View {
         return days.filter { $0.day >= key }.reduce(0) { $0 + $1.seconds }
     }
 
-    private var finishedThisYear: [Book] {
-        books.filter { $0.status == .finished && $0.finishedDate.map { calendar.component(.year, from: $0) } == thisYear }
-            .sorted { ($0.finishedDate ?? .distantPast) > ($1.finishedDate ?? .distantPast) }
+    private var finishedThisYear: [FinishedEntry] {
+        finished.filter { calendar.component(.year, from: $0.date) == thisYear }
     }
 
     private var finishedPerYear: [(year: Int, count: Int)] {
         var c: [Int: Int] = [:]
-        for b in books where b.status == .finished {
-            if let d = b.finishedDate { c[calendar.component(.year, from: d), default: 0] += 1 }
-        }
+        for e in finished { c[calendar.component(.year, from: e.date), default: 0] += 1 }
         return c.map { (year: $0.key, count: $0.value) }.sorted { $0.year > $1.year }
     }
 
@@ -127,6 +130,28 @@ struct StatsView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { app.showSettings = true } label: { Image(systemName: "gearshape") }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button { confirmImport = true } label: { Label("Import Goodreads CSV", systemImage: "square.and.arrow.down") }
+                    } label: { Image(systemName: "ellipsis.circle") }
+                }
+            }
+            .confirmationDialog("Import Goodreads CSV?", isPresented: $confirmImport, titleVisibility: .visible) {
+                Button("Choose File") { pickCSV = true }
+            } message: {
+                Text("Your finished-books history is replaced by the read dates in the file. Reading time isn't changed.")
+            }
+            .fileImporter(isPresented: $pickCSV, allowedContentTypes: [.commaSeparatedText, .plainText, .data]) { result in
+                guard case .success(let url) = result else { return }
+                do {
+                    let r = try GoodreadsImport.run(url, context: context)
+                    var parts = ["Imported \(r.imported) finished book\(r.imported == 1 ? "" : "s")"]
+                    if r.noDate > 0 { parts.append("\(r.noDate) without read date skipped") }
+                    if !r.dnfTagged.isEmpty { parts.append("\(r.dnfTagged.count) tagged “\(FinishedLog.dnfTag)”") }
+                    importer.show(parts.joined(separator: " · "), seconds: 10)
+                } catch {
+                    importer.show(error.localizedDescription)
+                }
             }
         }
     }
@@ -140,21 +165,28 @@ struct StatsView: View {
 
 private struct FinishedList: View {
     let year: Int
-    @Query(sort: \Book.finishedDate, order: .reverse) private var books: [Book]
+    @Query(sort: \FinishedEntry.date, order: .reverse) private var entries: [FinishedEntry]
+    @Query private var books: [Book]
 
     var body: some View {
         List {
-            ForEach(books.filter { $0.status == .finished && $0.finishedDate.map { Calendar.current.component(.year, from: $0) } == year }) { b in
+            ForEach(entries.filter { Calendar.current.component(.year, from: $0.date) == year }) { e in
+                let book = e.bookID.flatMap { id in books.first { $0.id == id } }
                 HStack(spacing: 12) {
-                    BookCover(book: b).frame(width: 36)
+                    if let book {
+                        BookCover(book: book).frame(width: 36)
+                    } else {
+                        GeneratedCover(title: e.title, author: e.author)
+                            .aspectRatio(2.0 / 3.0, contentMode: .fit)
+                            .frame(width: 36)
+                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(b.title).lineLimit(2)
-                        Text(b.displayAuthor).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(e.title).lineLimit(2)
+                        Text(e.author.isEmpty ? "Unknown author" : e.author).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer()
-                    if let d = b.finishedDate {
-                        Text(d.formatted(.dateTime.day().month(.abbreviated))).font(.caption).foregroundStyle(.secondary)
-                    }
+                    Text(e.date.formatted(.dateTime.day().month(.abbreviated))).font(.caption).foregroundStyle(.secondary)
                 }
             }
         }

@@ -155,7 +155,8 @@ final class Book {
         let m = extraMetadata
         series = m.series
         seriesIndex = Double(m.seriesIndex) ?? 0
-        tags = m.tags
+        // Tags set in Reader (Goodreads "did not finish") survive a metadata refresh.
+        tags = m.tags + tags.filter { $0 == FinishedLog.dnfTag && !m.tags.contains($0) }
         calibreUUID = m.identifiers.first { $0.label == "UUID" }?.value ?? ""
         calibreAdded = m.calibreAdded
         isbn = (m.identifiers.first { $0.label == "ISBN" }?.value ?? "").filter { $0.isNumber || $0 == "X" || $0 == "x" }

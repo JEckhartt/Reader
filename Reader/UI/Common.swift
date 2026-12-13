@@ -127,9 +127,16 @@ enum LibraryActions {
     }
 
     static func setStatus(_ status: ReadingStatus, for book: Book) {
+        let wasFinished = book.status == .finished
         book.status = status
+        if status == .finished && !wasFinished {
+            book.finishedDate = Date()
+            FinishedLog.bookFinished(book)
+        } else if status != .finished && wasFinished {
+            FinishedLog.bookUnfinished(book)
+        }
         switch status {
-        case .finished: book.finishedDate = Date()
+        case .finished: if book.finishedDate == nil { book.finishedDate = Date() }
         case .unread:
             book.finishedDate = nil
             book.progress = 0
