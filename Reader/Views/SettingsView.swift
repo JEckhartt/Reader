@@ -27,7 +27,6 @@ struct SettingsView: View {
                     LabeledContent("Books", value: "\(books.count)")
                     LabeledContent("Space used", value: ByteCountFormatter.string(fromByteCount: BookStorage.size(of: BookStorage.booksDirectory), countStyle: .file))
                 }
-                SigningSection()
                 Section {
                     LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")
                 }
@@ -39,39 +38,3 @@ struct SettingsView: View {
     }
 }
 
-private struct SigningSection: View {
-    private let info = SigningInfo.current
-
-    var body: some View {
-        Section {
-            CopyRow(label: "Bundle ID", value: info.bundleID)
-            CopyRow(label: "Signed for", value: info.profileAppID ?? "No profile found")
-            if let name = info.profileName { CopyRow(label: "Profile", value: name) }
-            if let team = info.teamID { CopyRow(label: "Team", value: team) }
-            if let match = info.matches {
-                LabeledContent("Status") {
-                    Text(match ? "Match" : "Mismatch")
-                        .foregroundStyle(match ? .green : .red)
-                }
-            }
-        } header: {
-            Text("Signing")
-        } footer: {
-            Text("Long-press a value to copy it.")
-        }
-    }
-}
-
-private struct CopyRow: View {
-    let label: String
-    let value: String
-
-    var body: some View {
-        LabeledContent(label) {
-            Text(value).font(.footnote.monospaced()).textSelection(.enabled)
-        }
-        .contextMenu {
-            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = value }
-        }
-    }
-}
