@@ -66,8 +66,28 @@ struct BookInfoView: View {
                 if !book.summary.isEmpty {
                     Section("Description") { Text(book.summary).font(.callout) }
                 }
-                if !meta.tags.isEmpty {
-                    Section("Tags") { Text(meta.tags.joined(separator: " · ")).font(.callout) }
+                if !book.tags.isEmpty {
+                    Section {
+                        FlowLayout(spacing: 8) {
+                            ForEach(book.tags, id: \.self) { tag in
+                                Text(tag)
+                                    .font(.subheadline)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                                    .contextMenu {
+                                        Button(role: .destructive) { removeTag(tag) } label: {
+                                            Label("Remove Tag", systemImage: "tag.slash")
+                                        }
+                                    }
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    } header: {
+                        Text("Tags")
+                    } footer: {
+                        Text("Long-press a tag to remove it.")
+                    }
                 }
                 fields("Contributors", meta.contributors)
                 fields("Identifiers", meta.identifiers, copyable: true)
@@ -104,6 +124,45 @@ struct BookInfoView: View {
         }
         .contextMenu {
             Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = field.value }
+        }
+    }
+
+    private func removeTag(_ tag: String) {
+        book.tags.removeAll { $0 == tag }
+        var m = book.extraMetadata
+        if m.tags.contains(tag) {
+            m.tags.removeAll { $0 == tag }
+            book.extraMetadata = m
+        }
+        try? book.modelContext?.save()
+    }
+}
+
+/// Lays out children left to right, wrapping onto new lines.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0, maxX: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > 0 && x + s.width > width { x = 0; y += row + spacing; row = 0 }
+            x += s.width + spacing
+            maxX = max(maxX, x - spacing)
+            row = max(row, s.height)
+        }
+        return CGSize(width: proposal.width ?? maxX, height: y + row)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, row: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + s.width > bounds.maxX { x = bounds.minX; y += row + spacing; row = 0 }
+            v.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s))
+            x += s.width + spacing
+            row = max(row, s.height)
         }
     }
 }
