@@ -7,6 +7,7 @@ struct StatsView: View {
     @Query private var books: [Book]
     @Query(sort: \FinishedEntry.date, order: .reverse) private var finished: [FinishedEntry]
     @AppStorage("yearlyGoal") private var goal = 12
+    @AppStorage("goodreadsImported") private var goodreadsImported = false
     @EnvironmentObject private var app: AppState
     @EnvironmentObject private var importer: BookImporter
     @Environment(\.modelContext) private var context
@@ -130,21 +131,24 @@ struct StatsView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { app.showSettings = true } label: { Image(systemName: "gearshape") }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button { confirmImport = true } label: { Label("Import Goodreads CSV", systemImage: "square.and.arrow.down") }
-                    } label: { Image(systemName: "ellipsis.circle") }
+                if !goodreadsImported {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Button { confirmImport = true } label: { Label("Import Goodreads CSV", systemImage: "square.and.arrow.down") }
+                        } label: { Image(systemName: "ellipsis.circle") }
+                    }
                 }
             }
             .confirmationDialog("Import Goodreads CSV?", isPresented: $confirmImport, titleVisibility: .visible) {
                 Button("Choose File") { pickCSV = true }
             } message: {
-                Text("Your finished-books history is replaced by the read dates in the file. Reading time isn't changed.")
+                Text("Your finished-books history is replaced by the read dates in the file. Reading time isn't changed. This can only be done once.")
             }
             .fileImporter(isPresented: $pickCSV, allowedContentTypes: [.commaSeparatedText, .plainText, .data]) { result in
                 guard case .success(let url) = result else { return }
                 do {
                     let r = try GoodreadsImport.run(url, context: context)
+                    goodreadsImported = true
                     var parts = ["Imported \(r.imported) finished book\(r.imported == 1 ? "" : "s")"]
                     if r.noDate > 0 { parts.append("\(r.noDate) without read date skipped") }
                     if !r.dnfTagged.isEmpty { parts.append("\(r.dnfTagged.count) tagged “\(FinishedLog.dnfTag)”") }
