@@ -133,7 +133,7 @@ struct LibraryView: View {
     }
 
     private func tap(_ book: Book) {
-        if !selection.toggle(book.id) { app.open(book) }
+        if !selection.toggle(book.id) { infoBook = book }
     }
 
     private var filterBar: some View {

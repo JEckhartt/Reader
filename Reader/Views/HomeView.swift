@@ -56,7 +56,7 @@ struct HomeView: View {
     }
 
     private func tap(_ book: Book) {
-        if !selection.toggle(book.id) { app.open(book) }
+        if !selection.toggle(book.id) { infoBook = book }
     }
 
     @ViewBuilder private func shelf(_ title: String, _ items: [Book]) -> some View {

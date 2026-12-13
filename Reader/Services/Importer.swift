@@ -120,24 +120,26 @@ final class BookImporter: ObservableObject {
         }
     }
 
-    private func insert(_ p: ProcessedBook, context: ModelContext, authorFallback: String? = nil, quiet: Bool = false) -> String? {
+    private func insert(_ p: ProcessedBook, context: ModelContext, authorFallback: String? = nil, sidecar: Sidecar? = nil, quiet: Bool = false) -> String? {
         var author = p.author
+        if let a = sidecar?.author, !a.isEmpty { author = a }
         if author.trimmed.isEmpty, let f = authorFallback?.trimmed, !f.isEmpty { author = f }
+        let title = sidecar?.title.flatMap { $0.isEmpty ? nil : $0 } ?? p.title
         let existing = (try? context.fetch(FetchDescriptor<Book>())) ?? []
-        if existing.contains(where: { $0.title.lowercased() == p.title.lowercased() && $0.author.lowercased() == author.lowercased() && $0.format == p.format }) {
+        if existing.contains(where: { $0.title.lowercased() == title.lowercased() && $0.author.lowercased() == author.lowercased() && $0.format == p.format }) {
             try? FileManager.default.removeItem(at: BookStorage.booksDirectory.appendingPathComponent(p.folderName))
-            if !quiet { show("“\(p.title)” is already in your library.") }
+            if !quiet { show("“\(title)” is already in your library.") }
             return nil
         }
-        let book = Book(id: p.id, title: p.title, author: author, format: p.format, folderName: p.folderName)
-        book.summary = p.summary
-        book.publisher = p.publisher
-        book.language = p.language
+        let book = Book(id: p.id, title: title, author: author, format: p.format, folderName: p.folderName)
+        book.summary = sidecar?.summary.flatMap { $0.isEmpty ? nil : $0 } ?? p.summary
+        book.publisher = sidecar?.publisher.flatMap { $0.isEmpty ? nil : $0 } ?? p.publisher
+        book.language = sidecar?.language.flatMap { $0.isEmpty ? nil : $0 } ?? p.language
         book.fileSize = p.fileSize
-        book.hasCover = p.hasCover
+        book.hasCover = p.hasCover || sidecar?.hasCover == true
         context.insert(book)
         try? context.save()
-        return p.title
+        return title
     }
 
     private func report(added: [String], failures: [String]) {
@@ -221,12 +223,14 @@ final class BookImporter: ObservableObject {
         for (i, item) in items.enumerated() {
             progressText = "Importing \(i + 1) of \(items.count)…"
             do {
-                let processed = try await Task.detached(priority: .userInitiated) { () throws -> ProcessedBook in
+                let (processed, sidecar) = try await Task.detached(priority: .userInitiated) { () throws -> (ProcessedBook, Sidecar?) in
                     let local = try BookImporter.copyIn(item.url)
                     defer { try? FileManager.default.removeItem(at: local.deletingLastPathComponent()) }
-                    return try BookProcessor.process(fileAt: local, originalName: item.name)
+                    let processed = try BookProcessor.process(fileAt: local, originalName: item.name)
+                    let sidecar = Sidecar.load(besides: item.url, into: BookStorage.booksDirectory.appendingPathComponent(processed.folderName))
+                    return (processed, sidecar)
                 }.value
-                if insert(processed, context: context, authorFallback: item.author, quiet: true) != nil { added += 1 } else { duplicates += 1 }
+                if insert(processed, context: context, authorFallback: item.author, sidecar: sidecar, quiet: true) != nil { added += 1 } else { duplicates += 1 }
             } catch {
                 failed += 1
             }
@@ -235,5 +239,73 @@ final class BookImporter: ObservableObject {
         if duplicates > 0 { parts.append("\(duplicates) already in library") }
         if failed > 0 { parts.append("\(failed) couldn't be opened") }
         show(parts.joined(separator: " · "))
+    }
+}
+
+/// Calibre-style files next to a book: metadata.opf and cover.jpg in the same folder.
+struct Sidecar: Sendable {
+    var title: String?
+    var author: String?
+    var summary: String?
+    var publisher: String?
+    var language: String?
+    var hasCover = false
+
+    /// Reads metadata.opf / cover.jpg from the book's folder. The cover is saved into the
+    /// book's storage folder, replacing the one taken from the book file.
+    static func load(besides bookURL: URL, into folder: URL) -> Sidecar? {
+        let dir = bookURL.deletingLastPathComponent()
+        var out = Sidecar()
+        var found = false
+
+        if let data = read(dir.appendingPathComponent("metadata.opf")) {
+            found = true
+            let root = XMLTreeBuilder.parseLenient(data)
+            if let meta = root.first("metadata") {
+                out.title = meta.first("title")?.cleanText
+                let creators = meta.all("creator")
+                let authors = creators.filter { ($0.attr("role") ?? "aut") == "aut" }.map(\.cleanText).filter { !$0.isEmpty }
+                if !authors.isEmpty { out.author = authors.prefix(3).joined(separator: " & ") }
+                if let desc = meta.first("description")?.allText {
+                    out.summary = plain(desc)
+                }
+                out.publisher = meta.first("publisher")?.cleanText
+                out.language = meta.first("language")?.cleanText
+            }
+        }
+
+        let coverNames = ["cover.jpg", "cover.jpeg", "cover.png"]
+        for name in coverNames {
+            if let data = read(dir.appendingPathComponent(name)), let img = UIImage(data: data) {
+                found = true
+                let dest = folder.appendingPathComponent("cover.jpg")
+                CoverCache.shared.remove(dest)
+                out.hasCover = BookStorage.saveCover(img, to: dest)
+                break
+            }
+        }
+        return found ? out : nil
+    }
+
+    private static func read(_ url: URL) -> Data? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        var result: Data?
+        var err: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &err) { u in
+            result = try? Data(contentsOf: u)
+        }
+        return result
+    }
+
+    /// Calibre stores the description as HTML.
+    private static func plain(_ html: String) -> String {
+        var s = html.replacingOccurrences(of: "<(br|/p|/div|/li)[^>]*>", with: "\n", options: [.regularExpression, .caseInsensitive])
+        s = s.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        for (k, v) in ["&nbsp;": " ", "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&apos;": "'"] {
+            s = s.replacingOccurrences(of: k, with: v)
+        }
+        s = s.replacingOccurrences(of: "[ \t]+", with: " ", options: .regularExpression)
+        s = s.replacingOccurrences(of: "\\s*\n\\s*(\n\\s*)+", with: "\n\n", options: .regularExpression)
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
