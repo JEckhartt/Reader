@@ -7,15 +7,8 @@ struct ImportView: View {
     @EnvironmentObject private var drive: GoogleDrive
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
-    @State private var showFiles = false
     @State private var link = ""
     @State private var showDrive = false
-
-    private var types: [UTType] {
-        var t: [UTType] = [.epub, .pdf, .plainText, .text, .data]
-        if let m = UTType("com.amazon.mobi") { t.insert(m, at: 1) }
-        return t
-    }
 
     var body: some View {
         NavigationStack {
@@ -24,7 +17,7 @@ struct ImportView: View {
                     Button { showDrive = true } label: {
                         row("Google Drive", drive.isSignedIn ? (drive.accountEmail ?? "Signed in") : "Sign in to browse your Drive", "externaldrive.badge.icloud")
                     }
-                    Button { showFiles = true } label: {
+                    Button(action: pickFiles) {
                         row("Files", "iCloud Drive, On My iPhone and other locations", "folder")
                     }
                 }
@@ -54,12 +47,6 @@ struct ImportView: View {
             .navigationTitle("Add Books")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .fileImporter(isPresented: $showFiles, allowedContentTypes: types, allowsMultipleSelection: true) { result in
-                if case .success(let urls) = result {
-                    importer.importFiles(urls, context: context)
-                    dismiss()
-                }
-            }
             .navigationDestination(isPresented: $showDrive) { DriveRootView() }
         }
     }
@@ -75,6 +62,14 @@ struct ImportView: View {
             Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
         }
         .padding(.vertical, 4)
+    }
+
+    private func pickFiles() {
+        DocumentPicker.shared.present { urls in
+            guard !urls.isEmpty else { return }
+            importer.importFiles(urls, context: context, deleteSources: true)
+            dismiss()
+        }
     }
 
     private func download() {
