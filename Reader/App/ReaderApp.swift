@@ -14,11 +14,11 @@ struct ReaderApp: App {
                 .environmentObject(settings)
                 .environmentObject(importer)
         }
-        .modelContainer(for: [Book.self, Annotation.self, BookCollection.self])
+        .modelContainer(for: [Book.self, Annotation.self, BookCollection.self, ReadingDay.self])
     }
 }
 
-enum AppTab: Hashable { case home, library }
+enum AppTab: Hashable { case home, library, stats }
 
 @MainActor
 final class AppState: ObservableObject {
@@ -57,6 +57,9 @@ struct RootView: View {
             LibraryView()
                 .tabItem { Label("Library", systemImage: "books.vertical") }
                 .tag(AppTab.library)
+            StatsView()
+                .tabItem { Label("Stats", systemImage: "chart.bar") }
+                .tag(AppTab.stats)
         }
         .fullScreenCover(item: $app.readingBook) { book in
             ReaderView(book: book)
@@ -103,7 +106,17 @@ struct RootView: View {
             guard url.isFileURL else { return }
             importer.importFiles([url], context: context)
         }
-        .task { BookStorage.prepare() }
+        .task {
+            BookStorage.prepare()
+            // Books imported before series/tags/IDs had their own columns.
+            let books = (try? context.fetch(FetchDescriptor<Book>())) ?? []
+            var changed = false
+            for b in books where !b.metadataJSON.isEmpty && b.series.isEmpty && b.tags.isEmpty && b.calibreUUID.isEmpty {
+                b.syncMetadataColumns()
+                changed = true
+            }
+            if changed { try? context.save() }
+        }
         .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
     }
 }

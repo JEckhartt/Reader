@@ -80,6 +80,16 @@ final class Book {
     var hasCover: Bool = false
     /// JSON-encoded BookMetadata (series, tags, identifiers, Calibre columns, …).
     var metadataJSON: String = ""
+    /// Copied out of the metadata so the library can sort and group on them.
+    var series: String = ""
+    var seriesIndex: Double = 0
+    var tags: [String] = []
+    var calibreUUID: String = ""
+    var isbn: String = ""
+    /// Path of the source file relative to the library folder (empty if not imported from it).
+    var sourcePath: String = ""
+    /// Total time spent reading, in seconds.
+    var readingSeconds: Double = 0
 
     @Relationship(deleteRule: .cascade, inverse: \Annotation.book)
     var annotations: [Annotation] = []
@@ -121,12 +131,54 @@ final class Book {
         }
     }
 
+    /// Individual authors: from the OPF when known, else the author field.
+    var authorList: [String] {
+        let m = extraMetadata.authors
+        if !m.isEmpty { return m }
+        let a = author.trimmed
+        return a.isEmpty ? [] : a.components(separatedBy: " & ").map { $0.trimmed }.filter { !$0.isEmpty }
+    }
+
+    var seriesLabel: String? {
+        guard !series.isEmpty else { return nil }
+        guard seriesIndex > 0 else { return series }
+        let n = seriesIndex == seriesIndex.rounded() ? String(Int(seriesIndex)) : String(seriesIndex)
+        return "\(series) #\(n)"
+    }
+
+    /// Copies series/tags/IDs from the stored metadata into their own columns.
+    func syncMetadataColumns() {
+        let m = extraMetadata
+        series = m.series
+        seriesIndex = Double(m.seriesIndex) ?? 0
+        tags = m.tags
+        calibreUUID = m.identifiers.first { $0.label == "UUID" }?.value ?? ""
+        isbn = (m.identifiers.first { $0.label == "ISBN" }?.value ?? "").filter { $0.isNumber || $0 == "X" || $0 == "x" }
+    }
+
     var displayAuthor: String { author.isEmpty ? "Unknown author" : author }
 
     var percentText: String { "\(Int((progress * 100).rounded()))%" }
 
     var highlights: [Annotation] {
         annotations.filter { $0.kind == .highlight }.sorted { ($0.chapterIndex, $0.pdfPage, $0.startOffset) < ($1.chapterIndex, $1.pdfPage, $1.startOffset) }
+    }
+
+    /// All highlights as Markdown, grouped by chapter (or page for PDFs).
+    var highlightsMarkdown: String {
+        var out = "# \(title)\n"
+        if !author.isEmpty { out += "*\(author)*\n" }
+        var lastHeading: String?
+        for h in highlights {
+            let heading = format == .pdf ? "Page \(h.pdfPage + 1)" : (h.chapterTitle.isEmpty ? "Highlights" : h.chapterTitle)
+            if heading != lastHeading {
+                out += "\n## \(heading)\n"
+                lastHeading = heading
+            }
+            let text = h.text.trimmed.replacingOccurrences(of: "\n", with: "\n> ")
+            out += "\n> \(text)\n"
+        }
+        return out
     }
 
     var bookmarks: [Annotation] {
@@ -179,6 +231,28 @@ final class BookCollection {
         self.id = UUID()
         self.name = name
         self.created = Date()
+    }
+}
+
+/// Seconds read on one calendar day.
+@Model
+final class ReadingDay {
+    var day: String = ""        // yyyy-MM-dd, local time
+    var seconds: Double = 0
+
+    init(day: String) { self.day = day }
+
+    static func key(for date: Date) -> String {
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+
+    var date: Date? { Self.date(from: day) }
+
+    static func date(from day: String) -> Date? {
+        let p = day.split(separator: "-").compactMap { Int($0) }
+        guard p.count == 3 else { return nil }
+        return Calendar.current.date(from: DateComponents(year: p[0], month: p[1], day: p[2]))
     }
 }
 

@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import Translation
 import WebKit
 
 struct ReaderView: View {
@@ -76,7 +77,10 @@ private struct EPUBReaderContent: View {
     @State private var showSearch = false
     @State private var editing: Annotation?
     @State private var define: DefineTerm?
+    @State private var translateText: String?
     @State private var scrub: Double?
+    @State private var tracker: ReadingTracker?
+    @Environment(\.modelContext) private var modelContext
 
     private var theme: ReaderTheme { settings.prefs.theme }
 
@@ -105,7 +109,10 @@ private struct EPUBReaderContent: View {
                         },
                         onDefine: {
                             if let t = controller.selection?.text { define = DefineTerm(term: t) }
-                        }
+                        },
+                        onTranslate: Translator.available ? {
+                            translateText = controller.selection?.text
+                        } : nil
                     )
                     .padding(.bottom, 26)
                 }
@@ -122,14 +129,23 @@ private struct EPUBReaderContent: View {
             controller.chromeVisible = { chrome }
             controller.onHighlightTapped = { editing = $0 }
             UIApplication.shared.isIdleTimerDisabled = settings.prefs.keepAwake
+            if tracker == nil { tracker = ReadingTracker(book: book, context: modelContext) }
+            tracker?.start()
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
+            tracker?.stop()
             try? book.modelContext?.save()
         }
         .onChange(of: chrome) { _, v in controller.chromeVisible = { v } }
         .onChange(of: settings.prefs) { _, _ in controller.applySettings() }
-        .onChange(of: phase) { _, p in if p != .active { try? book.modelContext?.save() } }
+        .onChange(of: phase) { _, p in
+            if p == .active { tracker?.start() } else { tracker?.stop(); try? book.modelContext?.save() }
+        }
+        .onChange(of: controller.pageStart) { _, _ in tracker?.activity() }
+        .onChange(of: controller.chapterIndex) { _, _ in tracker?.activity() }
+        .onChange(of: book.progress) { _, _ in tracker?.activity() }
+        .translateSheet($translateText)
         .sheet(isPresented: $showSettings) {
             ReaderSettingsSheet(isPDF: false).environmentObject(settings)
         }
@@ -255,6 +271,27 @@ private struct EPUBReaderContent: View {
     }
 }
 
+enum Translator {
+    static var available: Bool {
+        if #available(iOS 17.4, *) { return true }
+        return false
+    }
+}
+
+extension View {
+    /// Apple's translation sheet for the given text (iOS 17.4+).
+    @ViewBuilder func translateSheet(_ text: Binding<String?>) -> some View {
+        if #available(iOS 17.4, *) {
+            self.translationPresentation(
+                isPresented: Binding(get: { text.wrappedValue != nil }, set: { if !$0 { text.wrappedValue = nil } }),
+                text: text.wrappedValue ?? ""
+            )
+        } else {
+            self
+        }
+    }
+}
+
 struct DefineTerm: Identifiable {
     let id = UUID()
     let term: String
@@ -270,6 +307,7 @@ struct SelectionBar: View {
     var onColor: (HighlightColor) -> Void
     var onCopy: () -> Void
     var onDefine: () -> Void
+    var onTranslate: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 14) {
@@ -279,6 +317,9 @@ struct SelectionBar: View {
             Divider().frame(height: 24)
             Button(action: onCopy) { Image(systemName: "doc.on.doc") }
             Button(action: onDefine) { Image(systemName: "character.book.closed") }
+            if let onTranslate {
+                Button(action: onTranslate) { Image(systemName: "translate") }
+            }
         }
         .font(.system(size: 17, weight: .medium))
         .foregroundStyle(.primary)

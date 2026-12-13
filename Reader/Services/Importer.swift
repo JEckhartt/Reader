@@ -120,35 +120,88 @@ final class BookImporter: ObservableObject {
         }
     }
 
-    private func insert(_ p: ProcessedBook, context: ModelContext, authorFallback: String? = nil, sidecar: Sidecar? = nil, quiet: Bool = false) -> String? {
+    /// Adds a processed book. Returns nil (and removes its files) when it's already in the library;
+    /// in that case the existing copy is linked to `sourcePath` if it wasn't yet.
+    @discardableResult
+    private func insert(_ p: ProcessedBook, context: ModelContext, authorFallback: String? = nil, sidecar: Sidecar? = nil,
+                        sourcePath: String = "", quiet: Bool = false) -> String? {
         var author = p.author
         if let a = sidecar?.author, !a.isEmpty { author = a }
         if author.trimmed.isEmpty, let f = authorFallback?.trimmed, !f.isEmpty { author = f }
         let title = sidecar?.title.flatMap { $0.isEmpty ? nil : $0 } ?? p.title
+
+        let probe = Book(id: p.id, title: title, author: author, format: p.format, folderName: p.folderName)
+        if let m = sidecar?.metadata { probe.extraMetadata = m; probe.syncMetadataColumns() }
         let existing = (try? context.fetch(FetchDescriptor<Book>())) ?? []
-        if existing.contains(where: { $0.title.lowercased() == title.lowercased() && $0.author.lowercased() == author.lowercased() && $0.format == p.format }) {
+        if let dup = Self.duplicate(of: probe, in: existing) {
             try? FileManager.default.removeItem(at: BookStorage.booksDirectory.appendingPathComponent(p.folderName))
+            if dup.sourcePath.isEmpty && !sourcePath.isEmpty { dup.sourcePath = sourcePath; try? context.save() }
             if !quiet { show("“\(title)” is already in your library.") }
             return nil
         }
-        let book = Book(id: p.id, title: title, author: author, format: p.format, folderName: p.folderName)
+        let book = probe
         book.summary = sidecar?.summary.flatMap { $0.isEmpty ? nil : $0 } ?? p.summary
         book.publisher = sidecar?.publisher.flatMap { $0.isEmpty ? nil : $0 } ?? p.publisher
         book.language = sidecar?.language.flatMap { $0.isEmpty ? nil : $0 } ?? p.language
         book.fileSize = p.fileSize
         book.hasCover = p.hasCover || sidecar?.hasCover == true
-        if let m = sidecar?.metadata, !m.isEmpty { book.extraMetadata = m }
-        if let pct = sidecar?.percentRead {
-            if pct >= 100 {
-                book.status = .finished
-                book.finishedDate = sidecar?.lastRead ?? Date()
-            } else if pct > 0 {
-                book.status = .reading
-            }
-        }
+        book.sourcePath = sourcePath
+        if let sidecar { Self.applyKobo(sidecar, to: book) }
         context.insert(book)
         try? context.save()
         return title
+    }
+
+    /// Same format, and the same Calibre UUID, ISBN, or title + author.
+    static func duplicate(of b: Book, in books: [Book]) -> Book? {
+        books.first { e in
+            guard e.id != b.id, e.format == b.format else { return false }
+            if !b.calibreUUID.isEmpty && e.calibreUUID == b.calibreUUID { return true }
+            if !b.isbn.isEmpty && e.isbn == b.isbn { return true }
+            return e.title.lowercased() == b.title.lowercased() && e.author.lowercased() == b.author.lowercased()
+        }
+    }
+
+    /// Status from Kobo "% Read", position from Kobo "Reading Location".
+    /// Only touches books that haven't been opened in Reader yet.
+    static func applyKobo(_ s: Sidecar, to book: Book) {
+        guard book.lastOpened == nil, let pct = s.percentRead else { return }
+        if pct >= 100 {
+            if book.status != .finished {
+                book.status = .finished
+                book.finishedDate = s.lastRead ?? Date()
+            }
+            book.progress = 1
+        } else if pct > 0 {
+            if book.status != .finished { book.status = .reading }
+            book.progress = pct / 100
+            if let loc = s.koboLocation, book.format == .epub,
+               let manifest = try? BookProcessor.loadManifest(for: book.folderURL),
+               let idx = koboChapter(loc, spine: manifest.spine) {
+                book.chapterIndex = idx
+                book.chapterOffset = 0
+                book.chapterProgress = 0
+            }
+        }
+    }
+
+    /// Finds the spine item a Kobo location points at, by matching the end of the file path.
+    static func koboChapter(_ location: String, spine: [String]) -> Int? {
+        var path = location
+        if let h = path.firstIndex(of: "#") { path = String(path[..<h]) }
+        if let bang = path.lastIndex(of: "!") { path = String(path[path.index(after: bang)...]) }
+        path = (path.removingPercentEncoding ?? path).lowercased()
+        let wanted = path.split(separator: "/").map(String.init)
+        guard !wanted.isEmpty else { return nil }
+        var best: (index: Int, score: Int)?
+        for (i, item) in spine.enumerated() {
+            let parts = ((item.removingPercentEncoding ?? item).lowercased()).split(separator: "/").map(String.init)
+            var score = 0
+            while score < min(parts.count, wanted.count),
+                  parts[parts.count - 1 - score] == wanted[wanted.count - 1 - score] { score += 1 }
+            if score > 0, score > (best?.score ?? 0) { best = (i, score) }
+        }
+        return best?.index
     }
 
     private func report(added: [String], failures: [String]) {
@@ -165,11 +218,15 @@ final class BookImporter: ObservableObject {
     // MARK: Folder import
 
     @Published var progressText: String?
+    /// Name of the remembered library folder, if any.
+    @Published private(set) var libraryFolderName: String? = LibraryFolder.name
 
     struct FolderItem: Sendable {
         let url: URL
         let name: String
         let author: String?
+        /// Path relative to the chosen folder.
+        let relativePath: String
     }
 
     /// Recursively lists supported books. The name of the folder a book sits in is kept as an author fallback.
@@ -197,29 +254,45 @@ final class BookImporter: ObservableObject {
             if (try? u.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true && ext != "epub" { continue }
             // Author = first-level subfolder under the chosen folder (Author/Series/Book.epub → Author).
             var author: String? = nil
+            var rel = name
             let full = fileURL.standardizedFileURL.path
             if full.hasPrefix(rootPath + "/") {
-                let rel = full.dropFirst(rootPath.count + 1).split(separator: "/")
-                if rel.count > 1 { author = String(rel[0]) }
+                rel = String(full.dropFirst(rootPath.count + 1))
+                let comps = rel.split(separator: "/")
+                if comps.count > 1 { author = String(comps[0]) }
             }
-            out.append(FolderItem(url: fileURL, name: name, author: author))
+            out.append(FolderItem(url: fileURL, name: name, author: author, relativePath: rel))
         }
         return out.sorted { $0.url.path.localizedStandardCompare($1.url.path) == .orderedAscending }
     }
 
+    /// Imports a folder picked by the user and remembers it as the library folder.
     func importFolder(_ folder: URL, context: ModelContext) {
+        let accessing = folder.startAccessingSecurityScopedResource()
+        LibraryFolder.save(folder)
+        if accessing { folder.stopAccessingSecurityScopedResource() }
+        libraryFolderName = LibraryFolder.name
         busy = true
-        progressText = "Scanning “\(folder.lastPathComponent)”…"
-        Task { await runFolderImport(folder, context: context, cleanup: false, displayName: folder.lastPathComponent) }
+        Task { await runFolderImport(folder, context: context, rescan: false) }
     }
 
-    private func runFolderImport(_ folder: URL, context: ModelContext, cleanup: Bool, displayName: String) async {
+    /// Imports books added to the library folder since the last import.
+    func rescanLibraryFolder(context: ModelContext) {
+        guard let folder = LibraryFolder.resolve() else {
+            show("Can't reach the library folder anymore. Use Import Folder to pick it again.")
+            return
+        }
+        busy = true
+        Task { await runFolderImport(folder, context: context, rescan: true) }
+    }
+
+    private func runFolderImport(_ folder: URL, context: ModelContext, rescan: Bool) async {
+        let displayName = folder.lastPathComponent
         busy = true
         progressText = "Scanning “\(displayName)”…"
         let accessing = folder.startAccessingSecurityScopedResource()
         defer {
             if accessing { folder.stopAccessingSecurityScopedResource() }
-            if cleanup { try? FileManager.default.removeItem(at: folder) }
             busy = false
             progressText = nil
         }
@@ -228,9 +301,26 @@ final class BookImporter: ObservableObject {
             show("No books found in “\(displayName)”.")
             return
         }
-        var added = 0, duplicates = 0, failed = 0
-        for (i, item) in items.enumerated() {
-            progressText = "Importing \(i + 1) of \(items.count)…"
+        let existing = (try? context.fetch(FetchDescriptor<Book>())) ?? []
+        let linked = Set(existing.map(\.sourcePath).filter { !$0.isEmpty })
+        let removed = rescan ? LibraryFolder.removedPaths : []
+        var added = 0, already = 0, failed = 0
+        let todo = items.filter { !linked.contains($0.relativePath) && !removed.contains($0.relativePath) }
+        already = items.count - todo.count
+        for (i, item) in todo.enumerated() {
+            progressText = "Importing \(i + 1) of \(todo.count)…"
+            // Cheap check first: a Calibre book we already have (matched by UUID/ISBN/title) only gets linked.
+            let opf = await Task.detached(priority: .userInitiated) { Sidecar.loadOPF(besides: item.url) }.value
+            if let opf, let format = BookProcessor.format(forExtension: (item.name as NSString).pathExtension) {
+                let probe = Book(id: UUID(), title: opf.title ?? "", author: opf.author ?? "", format: format, folderName: "")
+                probe.extraMetadata = opf.metadata
+                probe.syncMetadataColumns()
+                if !probe.title.isEmpty, let dup = Self.duplicate(of: probe, in: existing) {
+                    if dup.sourcePath.isEmpty { dup.sourcePath = item.relativePath }
+                    already += 1
+                    continue
+                }
+            }
             do {
                 let (processed, sidecar) = try await Task.detached(priority: .userInitiated) { () throws -> (ProcessedBook, Sidecar?) in
                     let local = try BookImporter.copyIn(item.url)
@@ -239,15 +329,105 @@ final class BookImporter: ObservableObject {
                     let sidecar = Sidecar.load(besides: item.url, into: BookStorage.booksDirectory.appendingPathComponent(processed.folderName))
                     return (processed, sidecar)
                 }.value
-                if insert(processed, context: context, authorFallback: item.author, sidecar: sidecar, quiet: true) != nil { added += 1 } else { duplicates += 1 }
+                if insert(processed, context: context, authorFallback: item.author, sidecar: sidecar,
+                          sourcePath: item.relativePath, quiet: true) != nil { added += 1 } else { already += 1 }
             } catch {
                 failed += 1
             }
         }
+        try? context.save()
+        if rescan && added == 0 && failed == 0 {
+            show("No new books in “\(displayName)”.")
+            return
+        }
         var parts = ["Added \(added) book\(added == 1 ? "" : "s")"]
-        if duplicates > 0 { parts.append("\(duplicates) already in library") }
+        if already > 0 && !rescan { parts.append("\(already) already in library") }
         if failed > 0 { parts.append("\(failed) couldn't be opened") }
         show(parts.joined(separator: " · "))
+    }
+
+    // MARK: Refresh metadata
+
+    /// Re-reads metadata.opf and the cover for every book linked to the library folder.
+    func refreshMetadata(context: ModelContext) {
+        guard let folder = LibraryFolder.resolve() else {
+            show("No library folder yet. Use Import Folder first.")
+            return
+        }
+        busy = true
+        Task { await runRefresh(folder, context: context) }
+    }
+
+    private func runRefresh(_ folder: URL, context: ModelContext) async {
+        progressText = "Reading metadata…"
+        let accessing = folder.startAccessingSecurityScopedResource()
+        defer {
+            if accessing { folder.stopAccessingSecurityScopedResource() }
+            busy = false
+            progressText = nil
+        }
+        let books = ((try? context.fetch(FetchDescriptor<Book>())) ?? []).filter { !$0.sourcePath.isEmpty }
+        let unlinked = ((try? context.fetchCount(FetchDescriptor<Book>())) ?? 0) - books.count
+        var updated = 0
+        for (i, book) in books.enumerated() {
+            progressText = "Updating \(i + 1) of \(books.count)…"
+            let src = folder.appendingPathComponent(book.sourcePath)
+            let dest = book.folderURL
+            guard let sidecar = await Task.detached(priority: .userInitiated, operation: { Sidecar.load(besides: src, into: dest) }).value else { continue }
+            if let t = sidecar.title, !t.isEmpty { book.title = t }
+            if let a = sidecar.author, !a.isEmpty { book.author = a }
+            if let v = sidecar.summary { book.summary = v }
+            if let v = sidecar.publisher { book.publisher = v }
+            if let v = sidecar.language { book.language = v }
+            if let m = sidecar.metadata { book.extraMetadata = m; book.syncMetadataColumns() }
+            if sidecar.hasCover { book.hasCover = true; CoverCache.shared.remove(book.coverURL) }
+            Self.applyKobo(sidecar, to: book)
+            updated += 1
+        }
+        try? context.save()
+        CoverVersion.shared.value += 1
+        var msg = "Updated \(updated) book\(updated == 1 ? "" : "s")"
+        if unlinked > 0 { msg += " · \(unlinked) not from the library folder" }
+        show(msg)
+    }
+}
+
+/// The folder last picked with Import Folder, kept as a bookmark so it can be rescanned.
+enum LibraryFolder {
+    private static let bookmarkKey = "libraryFolderBookmark"
+    private static let removedKey = "libraryFolderRemoved"
+
+    static func save(_ url: URL) {
+        if let data = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
+            UserDefaults.standard.set(data, forKey: bookmarkKey)
+            UserDefaults.standard.removeObject(forKey: removedKey)
+        }
+    }
+
+    static func resolve() -> URL? {
+        guard let data = UserDefaults.standard.data(forKey: bookmarkKey) else { return nil }
+        var stale = false
+        guard let url = try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) else { return nil }
+        if stale {
+            let accessing = url.startAccessingSecurityScopedResource()
+            save(url)
+            if accessing { url.stopAccessingSecurityScopedResource() }
+        }
+        return url
+    }
+
+    static var name: String? { resolve()?.lastPathComponent }
+
+    /// Books removed from Reader that a rescan shouldn't bring back.
+    static var removedPaths: Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: removedKey) ?? [])
+    }
+
+    static func markRemoved(_ path: String) {
+        guard !path.isEmpty else { return }
+        var s = removedPaths
+        s.insert(path)
+        UserDefaults.standard.set(Array(s), forKey: removedKey)
     }
 }
 
@@ -261,7 +441,13 @@ struct Sidecar: Sendable {
     var metadata: BookMetadata?
     var percentRead: Double?
     var lastRead: Date?
+    var koboLocation: String?
     var hasCover = false
+
+    static func loadOPF(besides bookURL: URL) -> OPFMetadata.Result? {
+        guard let data = read(bookURL.deletingLastPathComponent().appendingPathComponent("metadata.opf")) else { return nil }
+        return OPFMetadata.parse(data)
+    }
 
     /// Reads metadata.opf / cover.jpg from the book's folder. The cover is saved into the
     /// book's storage folder, replacing the one taken from the book file.
@@ -270,7 +456,7 @@ struct Sidecar: Sendable {
         var out = Sidecar()
         var found = false
 
-        if let data = read(dir.appendingPathComponent("metadata.opf")), let opf = OPFMetadata.parse(data) {
+        if let opf = loadOPF(besides: bookURL) {
             found = true
             out.title = opf.title
             out.author = opf.author
@@ -280,6 +466,7 @@ struct Sidecar: Sendable {
             out.metadata = opf.metadata
             out.percentRead = opf.percentRead
             out.lastRead = opf.lastRead
+            out.koboLocation = opf.koboLocation
         }
 
         for name in ["cover.jpg", "cover.jpeg", "cover.png"] {

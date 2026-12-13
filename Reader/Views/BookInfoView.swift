@@ -49,6 +49,14 @@ struct BookInfoView: View {
                     if !book.publisher.isEmpty { LabeledContent("Publisher", value: book.publisher) }
                     if !book.language.isEmpty { LabeledContent("Language", value: OPFMetadata.languageName(book.language)) }
                     LabeledContent("Highlights", value: "\(book.highlights.count)")
+                    if !book.highlights.isEmpty {
+                        ShareLink(item: book.highlightsMarkdown, subject: Text(book.title)) {
+                            Label("Export Highlights", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                    if book.readingSeconds >= 60 {
+                        LabeledContent("Time read", value: StatsView.duration(book.readingSeconds))
+                    }
                     LabeledContent("Bookmarks", value: "\(book.bookmarks.count)")
                 }
                 if !book.summary.isEmpty {

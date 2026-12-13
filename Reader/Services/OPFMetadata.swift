@@ -37,6 +37,8 @@ enum OPFMetadata {
         var percentRead: Double?
         /// Kobo Utilities "Last Read" column.
         var lastRead: Date?
+        /// Kobo Utilities "Reading Location", e.g. "OEBPS/ch05.xhtml#kobo.12.1".
+        var koboLocation: String?
     }
 
     static func parse(_ data: Data) -> Result? {
@@ -134,6 +136,7 @@ enum OPFMetadata {
                     let key = String(name.dropFirst("calibre:user_metadata:".count)).lowercased()
                     if key.contains("percent_read"), let n = rawValue(content) as? NSNumber { r.percentRead = n.doubleValue }
                     if key.contains("last_read"), let raw = rawValue(content), let d = dateValue(raw) { r.lastRead = d }
+                    if key.contains("reading_location"), let loc = rawValue(content) as? String, !loc.trimmed.isEmpty { r.koboLocation = loc.trimmed }
                     if let f = customColumn(content, key: String(name.dropFirst("calibre:user_metadata:".count))) {
                         m.custom.append(f)
                     }

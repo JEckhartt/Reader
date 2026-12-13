@@ -73,3 +73,10 @@ final class CoverCache {
         cache.removeObject(forKey: url.path as NSString)
     }
 }
+
+/// Bumped when covers change on disk so cover views reload.
+@MainActor
+final class CoverVersion: ObservableObject {
+    static let shared = CoverVersion()
+    @Published var value = 0
+}

@@ -41,6 +41,16 @@ enum BookProcessor {
         return nil
     }
 
+    static func format(forExtension ext: String) -> BookFormat? {
+        switch ext.lowercased() {
+        case "epub": return .epub
+        case "pdf": return .pdf
+        case "txt", "text", "md", "markdown": return .txt
+        case "mobi", "azw", "azw3", "prc", "kf8": return .mobi
+        default: return nil
+        }
+    }
+
     static func cleanTitle(from fileName: String) -> String {
         var name = (fileName as NSString).deletingPathExtension
         name = name.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "  ", with: " ")

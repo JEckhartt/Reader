@@ -19,7 +19,9 @@ extension String {
 
 struct BookCover: View {
     let book: Book
+    @ObservedObject private var covers = CoverVersion.shared
     var body: some View {
+        let _ = covers.value
         Color.clear
             .aspectRatio(2.0 / 3.0, contentMode: .fit)
             .overlay {
@@ -85,9 +87,13 @@ struct BookProgressLine: View {
 
 struct BookGridItem: View {
     let book: Book
+    var caption: String? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             BookCover(book: book)
+            if let caption {
+                Text(caption).font(.caption.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
+            }
             BookProgressLine(book: book)
         }
     }
@@ -112,6 +118,7 @@ struct BookListRow: View {
 enum LibraryActions {
     static func delete(_ book: Book, context: ModelContext) {
         CoverCache.shared.remove(book.coverURL)
+        LibraryFolder.markRemoved(book.sourcePath)
         try? FileManager.default.removeItem(at: book.folderURL)
         context.delete(book)
         try? context.save()

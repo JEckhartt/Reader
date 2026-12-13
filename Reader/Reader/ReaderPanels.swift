@@ -152,7 +152,16 @@ struct ContentsSheet: View {
             }
             .navigationTitle(book.title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                if tab == 2 && !book.highlights.isEmpty {
+                    ToolbarItem(placement: .topBarLeading) {
+                        ShareLink(item: book.highlightsMarkdown, subject: Text(book.title)) {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                    }
+                }
+            }
         }
     }
 

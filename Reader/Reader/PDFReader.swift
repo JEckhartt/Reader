@@ -252,6 +252,11 @@ private struct PDFReaderContent: View {
     @State private var showSettings = false
     @State private var showSearch = false
     @State private var scrub: Double?
+    @State private var define: DefineTerm?
+    @State private var translateText: String?
+    @State private var tracker: ReadingTracker?
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.scenePhase) private var phase
 
     private var theme: ReaderTheme { settings.prefs.theme }
 
@@ -271,7 +276,12 @@ private struct PDFReaderContent: View {
                             UIPasteboard.general.string = controller.pdfView.currentSelection?.string
                             controller.pdfView.clearSelection()
                         },
-                        onDefine: {}
+                        onDefine: {
+                            if let t = controller.pdfView.currentSelection?.string, !t.trimmed.isEmpty { define = DefineTerm(term: t.trimmed) }
+                        },
+                        onTranslate: Translator.available ? {
+                            translateText = controller.pdfView.currentSelection?.string
+                        } : nil
                     )
                     .padding(.bottom, chrome ? 110 : 30)
                 }
@@ -288,11 +298,20 @@ private struct PDFReaderContent: View {
             controller.chromeVisible = { chrome }
             UIApplication.shared.isIdleTimerDisabled = settings.prefs.keepAwake
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { chrome = false }
+            if tracker == nil { tracker = ReadingTracker(book: book, context: modelContext) }
+            tracker?.start()
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
+            tracker?.stop()
             try? book.modelContext?.save()
         }
+        .onChange(of: phase) { _, p in
+            if p == .active { tracker?.start() } else { tracker?.stop(); try? book.modelContext?.save() }
+        }
+        .onChange(of: controller.pageIndex) { _, _ in tracker?.activity() }
+        .sheet(item: $define) { DictionaryView(term: $0.term).ignoresSafeArea() }
+        .translateSheet($translateText)
         .onChange(of: chrome) { _, v in controller.chromeVisible = { v } }
         .onChange(of: settings.prefs) { _, p in controller.configure(prefs: p) }
         .sheet(isPresented: $showSettings) { ReaderSettingsSheet(isPDF: true).environmentObject(settings) }

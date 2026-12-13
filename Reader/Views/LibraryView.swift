@@ -1,8 +1,14 @@
 import SwiftData
 import SwiftUI
 
+enum LibraryBrowse: String, CaseIterable, Identifiable {
+    case books, authors, series, tags
+    var id: String { rawValue }
+    var label: String { rawValue.capitalized }
+}
+
 enum LibrarySort: String, CaseIterable, Identifiable {
-    case recent, added, title, author, progress
+    case recent, added, title, author, series, progress
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -10,6 +16,7 @@ enum LibrarySort: String, CaseIterable, Identifiable {
         case .added: return "Recently Added"
         case .title: return "Title"
         case .author: return "Author"
+        case .series: return "Series"
         case .progress: return "Progress"
         }
     }
@@ -35,16 +42,40 @@ struct LibraryView: View {
     @State private var deleteBook: Book?
     @State private var manageCollections = false
     @State private var selection: Set<UUID>?
+    @AppStorage("libraryBrowse") private var browseRaw = LibraryBrowse.books.rawValue
+    @EnvironmentObject private var importer: BookImporter
+
+    private var browse: LibraryBrowse { LibraryBrowse(rawValue: browseRaw) ?? .books }
 
     private var sort: LibrarySort { LibrarySort(rawValue: sortRaw) ?? .recent }
 
-    private var visible: [Book] {
-        var list = books
+    private var filtered: [Book] {
         switch filter {
-        case .all: break
-        case .status(let s): list = list.filter { $0.status == s }
-        case .collection(let id): list = list.filter { $0.collections.contains { $0.id == id } }
+        case .all: return books
+        case .status(let s): return books.filter { $0.status == s }
+        case .collection(let id): return books.filter { $0.collections.contains { $0.id == id } }
         }
+    }
+
+    /// Authors / series / tags with their book counts.
+    private var groups: [(name: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        for b in filtered {
+            switch browse {
+            case .authors: for a in b.authorList { counts[a, default: 0] += 1 }
+            case .series: if !b.series.isEmpty { counts[b.series, default: 0] += 1 }
+            case .tags: for t in b.tags { counts[t, default: 0] += 1 }
+            case .books: break
+            }
+        }
+        let q = search.trimmed.lowercased()
+        return counts.filter { q.isEmpty || $0.key.lowercased().contains(q) }
+            .map { (name: $0.key, count: $0.value) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    private var visible: [Book] {
+        var list = filtered
         let q = search.trimmed.lowercased()
         if !q.isEmpty { list = list.filter { $0.title.lowercased().contains(q) || $0.author.lowercased().contains(q) } }
         switch sort {
@@ -52,9 +83,23 @@ struct LibraryView: View {
         case .added: list.sort { $0.dateAdded > $1.dateAdded }
         case .title: list.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         case .author: list.sort { $0.author.localizedStandardCompare($1.author) == .orderedAscending }
+        case .series: list.sort(by: LibraryView.seriesOrder)
         case .progress: list.sort { $0.progress > $1.progress }
         }
         return list
+    }
+
+    /// Books in a series first (by series, then number), the rest by title.
+    static func seriesOrder(_ a: Book, _ b: Book) -> Bool {
+        switch (a.series.isEmpty, b.series.isEmpty) {
+        case (false, true): return true
+        case (true, false): return false
+        case (true, true): return a.title.localizedStandardCompare(b.title) == .orderedAscending
+        case (false, false):
+            let c = a.series.localizedStandardCompare(b.series)
+            if c != .orderedSame { return c == .orderedAscending }
+            return a.seriesIndex < b.seriesIndex
+        }
     }
 
     var body: some View {
@@ -64,8 +109,16 @@ struct LibraryView: View {
                     ScrollView { EmptyLibrary() }
                 } else {
                     ScrollView {
+                        Picker("Browse", selection: $browseRaw) {
+                            ForEach(LibraryBrowse.allCases) { Text($0.label).tag($0.rawValue) }
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal)
+                        .padding(.top, 4)
                         filterBar
-                        if visible.isEmpty {
+                        if browse != .books {
+                            groupList
+                        } else if visible.isEmpty {
                             Text(search.isEmpty ? "Nothing here yet." : "No matches.")
                                 .foregroundStyle(.secondary).padding(.top, 60)
                         } else if grid {
@@ -90,12 +143,12 @@ struct LibraryView: View {
                             .padding(.horizontal)
                         }
                     }
-                    .searchable(text: $search, prompt: "Title or author")
+                    .searchable(text: $search, prompt: browse == .books ? "Title or author" : "Search \(browse.label.lowercased())")
                 }
             }
             .navigationTitle(title)
             .toolbar {
-                MainToolbar(selection: $selection, books: visible)
+                MainToolbar(selection: $selection, books: browse == .books ? visible : [])
                 if selection == nil { ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Picker("Sort", selection: $sortRaw) {
@@ -106,6 +159,12 @@ struct LibraryView: View {
                             Label(grid ? "Show as List" : "Show as Grid", systemImage: grid ? "list.bullet" : "square.grid.2x2")
                         }
                         Button { manageCollections = true } label: { Label("Edit Collections", systemImage: "rectangle.stack") }
+                        if importer.libraryFolderName != nil {
+                            Button { importer.refreshMetadata(context: context) } label: {
+                                Label("Refresh Metadata", systemImage: "arrow.triangle.2.circlepath")
+                            }
+                            .disabled(importer.busy)
+                        }
                     } label: { Image(systemName: "ellipsis.circle") }
                 } }
             }
@@ -134,6 +193,34 @@ struct LibraryView: View {
 
     private func tap(_ book: Book) {
         if !selection.toggle(book.id) { infoBook = book }
+    }
+
+    @ViewBuilder private var groupList: some View {
+        let items = groups
+        if items.isEmpty {
+            Text(search.isEmpty ? "No \(browse.label.lowercased()) yet." : "No matches.")
+                .foregroundStyle(.secondary).padding(.top, 60)
+        } else {
+            LazyVStack(spacing: 0) {
+                ForEach(items, id: \.name) { g in
+                    NavigationLink {
+                        BookGroupView(kind: browse, name: g.name)
+                    } label: {
+                        HStack {
+                            Text(g.name).foregroundStyle(.primary).multilineTextAlignment(.leading)
+                            Spacer()
+                            Text("\(g.count)").foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                        .padding(.vertical, 12)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Divider()
+                }
+            }
+            .padding(.horizontal)
+        }
     }
 
     private var filterBar: some View {
@@ -256,5 +343,60 @@ private struct CollectionRow: View {
             TextField("Name", text: $collection.name)
             Text("\(collection.books.count)").foregroundStyle(.secondary)
         }
+    }
+}
+
+/// All books by one author, in one series, or with one tag.
+struct BookGroupView: View {
+    let kind: LibraryBrowse
+    let name: String
+    @Query(sort: \Book.title) private var books: [Book]
+    @Environment(\.modelContext) private var context
+    @State private var infoBook: Book?
+    @State private var collectionsBook: Book?
+    @State private var deleteBook: Book?
+
+    private var items: [Book] {
+        switch kind {
+        case .authors:
+            return books.filter { $0.authorList.contains(name) }.sorted(by: LibraryView.seriesOrder)
+        case .series:
+            return books.filter { $0.series == name }.sorted { $0.seriesIndex < $1.seriesIndex }
+        case .tags:
+            return books.filter { $0.tags.contains(name) }
+        case .books:
+            return books
+        }
+    }
+
+    private func caption(_ b: Book) -> String? {
+        switch kind {
+        case .series:
+            guard b.seriesIndex > 0 else { return nil }
+            return "Book " + (b.seriesIndex == b.seriesIndex.rounded() ? String(Int(b.seriesIndex)) : String(b.seriesIndex))
+        case .authors: return b.seriesLabel
+        default: return nil
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 100, maximum: 150), spacing: 18, alignment: .top)], spacing: 24) {
+                ForEach(items) { book in
+                    Button { infoBook = book } label: { BookGridItem(book: book, caption: caption(book)) }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            BookMenu(book: book, infoBook: $infoBook, collectionsBook: $collectionsBook, deleteBook: $deleteBook)
+                        }
+                }
+            }
+            .padding()
+        }
+        .navigationTitle(name)
+        .sheet(item: $infoBook) { BookInfoView(book: $0) }
+        .sheet(item: $collectionsBook) { CollectionPicker(book: $0) }
+        .confirmationDialog("Remove this book?", isPresented: Binding(get: { deleteBook != nil }, set: { if !$0 { deleteBook = nil } }), titleVisibility: .visible) {
+            Button("Remove", role: .destructive) { if let b = deleteBook { LibraryActions.delete(b, context: context) } }
+        } message: { Text("The book and its highlights are deleted from this device.") }
     }
 }
