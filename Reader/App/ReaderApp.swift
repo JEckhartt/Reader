@@ -24,7 +24,14 @@ enum AppTab: Hashable { case home, library }
 final class AppState: ObservableObject {
     @Published var readingBook: Book?
     @Published var tab: AppTab = .home
-    @Published var showImport = false
+    @Published var showPicker = false
+    @Published var pickerMode: PickerMode = .files
+    @Published var showLinkPrompt = false
+
+    func present(_ mode: PickerMode) {
+        pickerMode = mode
+        showPicker = true
+    }
     @Published var showSettings = false
 
     func open(_ book: Book) {
@@ -40,6 +47,7 @@ struct RootView: View {
     @EnvironmentObject private var settings: ReaderSettings
     @Environment(\.modelContext) private var context
     @AppStorage("appearance") private var appearance = 0
+    @State private var link = ""
 
     var body: some View {
         TabView(selection: $app.tab) {
@@ -56,11 +64,34 @@ struct RootView: View {
                 .environmentObject(app)
                 .environment(\.modelContext, context)
         }
-        .sheet(isPresented: $app.showImport) {
-            ImportView()
-                .environmentObject(importer)
-                .environmentObject(app)
-                .environment(\.modelContext, context)
+        .fileImporter(isPresented: $app.showPicker,
+                      allowedContentTypes: app.pickerMode == .folder ? [.folder] : BookTypes.all,
+                      allowsMultipleSelection: app.pickerMode == .files) { result in
+            switch result {
+            case .success(let urls):
+                guard !urls.isEmpty else { importer.show("No file was selected."); return }
+                if app.pickerMode == .folder {
+                    importer.importFolder(urls[0], context: context)
+                } else {
+                    importer.importFiles(urls, context: context)
+                }
+            case .failure(let error):
+                importer.show("Couldn't open the selection: \(error.localizedDescription)")
+            }
+        }
+        .alert("Import from Link", isPresented: $app.showLinkPrompt) {
+            TextField("https://…", text: $link)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Download") {
+                let l = link
+                link = ""
+                Task { await importer.importRemote(l, context: context) }
+            }
+            Button("Cancel", role: .cancel) { link = "" }
+        } message: {
+            Text("A direct download link to a book file.")
         }
         .sheet(isPresented: $app.showSettings) {
             SettingsView()

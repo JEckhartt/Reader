@@ -104,7 +104,7 @@ struct EmptyLibrary: View {
             Text("No books yet").font(.title3.weight(.semibold))
             Text("Add EPUB, Kindle (MOBI/AZW3), PDF or TXT books from Files or a folder.")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            Button { app.showImport = true } label: { Label("Add Books", systemImage: "plus").padding(.horizontal, 8) }
+            Menu { AddBooksMenuItems() } label: { Label("Add Books", systemImage: "plus").padding(.horizontal, 8) }
                 .buttonStyle(.borderedProminent)
                 .padding(.top, 6)
         }
@@ -121,7 +121,7 @@ struct MainToolbar: ToolbarContent {
             Button { app.showSettings = true } label: { Image(systemName: "gearshape") }
         }
         ToolbarItem(placement: .topBarTrailing) {
-            Button { app.showImport = true } label: { Image(systemName: "plus") }
+            Menu { AddBooksMenuItems() } label: { Image(systemName: "plus") }
         }
     }
 }

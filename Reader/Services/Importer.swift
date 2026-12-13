@@ -43,7 +43,7 @@ final class BookImporter: ObservableObject {
         lastResult = message
         toastTask?.cancel()
         toastTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 3_200_000_000)
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
             if !Task.isCancelled { self?.toast = nil }
         }
     }
