@@ -91,7 +91,10 @@ struct HomeView: View {
             .scrollTargetBehavior(.viewAligned)
             .scrollPosition(id: $shownCard)
             .contentMargins(.horizontal, 16, for: .scrollContent)
-            if list.count > 1 {
+            if list.count > 8 {
+                let i = (list.firstIndex { $0.id == (shownCard ?? list.first?.id) } ?? 0) + 1
+                Text("\(i) of \(list.count)").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            } else if list.count > 1 {
                 let current = shownCard ?? list.first?.id
                 HStack(spacing: 7) {
                     ForEach(list) { b in
