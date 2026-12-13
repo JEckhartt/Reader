@@ -312,6 +312,8 @@ final class EPUBReaderController: NSObject, ObservableObject, WKNavigationDelega
         let within = settings.prefs.paginated ? Double(page + 1) / Double(max(1, pageCount)) : fraction
         book.progress = min(1, max(0, starts[chapterIndex] + weights[chapterIndex] * within))
         book.lastOpened = Date()
+        book.currentChapterTitle = chapterTitle(for: chapterIndex)
+        book.chapterMinutesLeft = settings.prefs.paginated ? minutesLeftInChapter : -1
     }
 
     // MARK: Highlights & bookmarks

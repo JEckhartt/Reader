@@ -92,6 +92,9 @@ final class Book {
     var fileName: String = ""
     /// Date the book was added to Calibre (from metadata.opf), if known.
     var calibreAdded: Date?
+    /// Where the reader was last: chapter title (or "Page 12 of 300") and minutes left in it (-1 unknown).
+    var currentChapterTitle: String = ""
+    var chapterMinutesLeft: Int = -1
     /// Total time spent reading, in seconds.
     var readingSeconds: Double = 0
 

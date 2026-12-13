@@ -5,6 +5,14 @@ enum LibraryBrowse: String, CaseIterable, Identifiable {
     case books, authors, series, tags
     var id: String { rawValue }
     var label: String { rawValue.capitalized }
+    var singular: String {
+        switch self {
+        case .books: return "book"
+        case .authors: return "author"
+        case .series: return "series"
+        case .tags: return "tag"
+        }
+    }
 }
 
 enum LibrarySort: String, CaseIterable, Identifiable {
@@ -57,25 +65,25 @@ struct LibraryView: View {
         }
     }
 
-    /// Authors / series / tags with their book counts.
-    private var groups: [(name: String, count: Int, first: Book?)] {
-        var counts: [String: Int] = [:]
-        var firsts: [String: Book] = [:]
+    struct BookGroup {
+        let name: String
+        let books: [Book]
+    }
+
+    /// Authors / series / tags with their books.
+    private var groups: [BookGroup] {
+        var map: [String: [Book]] = [:]
         for b in filtered {
             switch browse {
-            case .authors: for a in b.authorList { counts[a, default: 0] += 1 }
-            case .series:
-                if !b.series.isEmpty {
-                    counts[b.series, default: 0] += 1
-                    if let f = firsts[b.series], f.seriesIndex <= b.seriesIndex {} else { firsts[b.series] = b }
-                }
-            case .tags: for t in b.tags { counts[t, default: 0] += 1 }
+            case .authors: for a in b.authorList { map[a, default: []].append(b) }
+            case .series: if !b.series.isEmpty { map[b.series, default: []].append(b) }
+            case .tags: for t in b.tags { map[t, default: []].append(b) }
             case .books: break
             }
         }
         let q = search.trimmed.lowercased()
-        return counts.filter { q.isEmpty || $0.key.lowercased().contains(q) }
-            .map { (name: $0.key, count: $0.value, first: firsts[$0.key]) }
+        return map.filter { q.isEmpty || $0.key.lowercased().contains(q) }
+            .map { BookGroup(name: $0.key, books: $0.value.sorted { $0.seriesIndex < $1.seriesIndex }) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
@@ -114,13 +122,8 @@ struct LibraryView: View {
                     ScrollView { EmptyLibrary() }
                 } else {
                     ScrollView {
-                        Picker("Browse", selection: $browseRaw) {
-                            ForEach(LibraryBrowse.allCases) { Text($0.label).tag($0.rawValue) }
-                        }
-                        .pickerStyle(.segmented)
-                        .padding(.horizontal)
-                        .padding(.top, 4)
-                        filterBar
+                        browseBar
+                        if browse == .books { filterBar }
                         if browse != .books {
                             groupList
                         } else if visible.isEmpty {
@@ -170,7 +173,8 @@ struct LibraryView: View {
                             }
                             .disabled(importer.busy)
                         }
-                    } label: { Image(systemName: "ellipsis.circle") }
+                    } label: { Image(systemName: "line.3.horizontal.decrease.circle") }
+                    .accessibilityLabel("Sort and view")
                 } }
             }
             .sheet(item: $infoBook) { BookInfoView(book: $0) }
@@ -200,24 +204,67 @@ struct LibraryView: View {
         if !selection.toggle(book.id) { infoBook = book }
     }
 
+    private var browseBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(LibraryBrowse.allCases) { b in
+                    let on = browse == b
+                    Button { withAnimation(.snappy) { browseRaw = b.rawValue } } label: {
+                        Text(b.label)
+                            .font(.subheadline.weight(on ? .bold : .regular))
+                            .padding(.horizontal, 14)
+                            .frame(height: 34)
+                            .background(on ? Color.accentColor : Color(uiColor: .secondarySystemBackground), in: Capsule())
+                            .foregroundStyle(on ? Color.black : Color.primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal)
+            .padding(.top, 4)
+            .padding(.bottom, browse == .books ? 0 : 8)
+        }
+    }
+
     @ViewBuilder private var groupList: some View {
         let items = groups
         if items.isEmpty {
             Text(search.isEmpty ? "No \(browse.label.lowercased()) yet." : "No matches.")
                 .foregroundStyle(.secondary).padding(.top, 60)
         } else {
+            Text("\(items.count) \(items.count == 1 ? browse.singular : browse.label.lowercased()) · sorted by name")
+                .font(.footnote).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal)
+                .padding(.bottom, 2)
             LazyVStack(spacing: 0) {
                 ForEach(items, id: \.name) { g in
                     NavigationLink {
                         BookGroupView(kind: browse, name: g.name)
                     } label: {
-                        HStack(spacing: 14) {
-                            if browse == .series && grid, let first = g.first {
-                                BookCover(book: first).frame(width: 46)
+                        HStack(spacing: 16) {
+                            if browse == .series && grid {
+                                StackedCovers(books: Array(g.books.prefix(3)))
                             }
-                            Text(g.name).foregroundStyle(.primary).multilineTextAlignment(.leading)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(g.name).font(.body.weight(browse == .series ? .semibold : .regular))
+                                    .foregroundStyle(.primary).multilineTextAlignment(.leading)
+                                if browse == .series {
+                                    let authors = Dictionary(grouping: g.books.map(\.displayAuthor), by: { $0 })
+                                    if let top = authors.max(by: { $0.value.count < $1.value.count })?.key {
+                                        Text(top).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                                    }
+                                    let read = g.books.filter { $0.status == .finished }.count
+                                    HStack(spacing: 8) {
+                                        ProgressView(value: Double(read), total: Double(max(g.books.count, 1)))
+                                            .tint(.accentColor).frame(width: 90)
+                                        Text("\(read) of \(g.books.count) read").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    .padding(.top, 5)
+                                }
+                            }
                             Spacer()
-                            Text("\(g.count)").foregroundStyle(.secondary)
+                            if browse != .series { Text("\(g.books.count)").foregroundStyle(.secondary) }
                             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                         }
                         .padding(.vertical, 12)
@@ -406,5 +453,20 @@ struct BookGroupView: View {
         .confirmationDialog("Remove this book?", isPresented: Binding(get: { deleteBook != nil }, set: { if !$0 { deleteBook = nil } }), titleVisibility: .visible) {
             Button("Remove", role: .destructive) { if let b = deleteBook { LibraryActions.delete(b, context: context) } }
         } message: { Text("The book and its highlights are deleted from this device.") }
+    }
+}
+
+/// Up to three covers fanned out, first book in front.
+struct StackedCovers: View {
+    let books: [Book]
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(books.enumerated().reversed()), id: \.element.id) { i, b in
+                BookCover(book: b)
+                    .frame(width: 52)
+                    .offset(x: CGFloat(i) * 12, y: CGFloat(2 - min(i, 2)) * 2)
+            }
+        }
+        .frame(width: 76, height: 82, alignment: .topLeading)
     }
 }

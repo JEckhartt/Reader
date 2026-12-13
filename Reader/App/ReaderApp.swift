@@ -50,7 +50,7 @@ struct RootView: View {
     var body: some View {
         TabView(selection: $app.tab) {
             HomeView()
-                .tabItem { Label("Home", systemImage: "house") }
+                .tabItem { Label("Reading Now", systemImage: "book") }
                 .tag(AppTab.home)
             LibraryView()
                 .tabItem { Label("Library", systemImage: "books.vertical") }

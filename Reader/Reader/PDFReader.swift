@@ -123,6 +123,8 @@ final class PDFReaderController: NSObject, ObservableObject, UIGestureRecognizer
         book.pdfPage = pageIndex
         book.progress = pageCount > 0 ? Double(pageIndex + 1) / Double(pageCount) : 0
         book.lastOpened = Date()
+        book.currentChapterTitle = "Page \(pageIndex + 1) of \(pageCount)"
+        book.chapterMinutesLeft = -1
     }
 
     @objc private func selectionChanged() {

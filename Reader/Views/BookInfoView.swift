@@ -1,3 +1,4 @@
+import CoreImage
 import SwiftData
 import SwiftUI
 
@@ -5,125 +6,212 @@ struct BookInfoView: View {
     @Bindable var book: Book
     @EnvironmentObject private var app: AppState
     @Environment(\.dismiss) private var dismiss
+    @State private var editing = false
+    @State private var collections = false
 
     private var meta: BookMetadata { book.extraMetadata }
 
+    private var details: [BookMetadata.Field] {
+        var f: [BookMetadata.Field] = []
+        func add(_ l: String, _ v: String?) { if let v, !v.isEmpty { f.append(.init(label: l, value: v)) } }
+        if meta.authors.count > 3 { add("All authors", meta.authors.joined(separator: " & ")) }
+        add("Series", book.seriesLabel)
+        if let r = meta.rating { add("Rating", OPFMetadata.stars(r)) }
+        add("Published", meta.published?.formatted(date: .abbreviated, time: .omitted))
+        add("Publisher", book.publisher)
+        add("File", book.sourceFileName.isEmpty ? book.format.label : book.sourceFileName)
+        add("Size", ByteCountFormatter.string(fromByteCount: book.fileSize, countStyle: .file))
+        add("Added", book.dateAdded.formatted(date: .abbreviated, time: .omitted))
+        add("Added to Calibre", meta.calibreAdded?.formatted(date: .abbreviated, time: .omitted))
+        add("Last read", book.lastOpened?.formatted(.relative(presentation: .named)))
+        if book.readingSeconds >= 60 { add("Time read", StatsView.duration(book.readingSeconds)) }
+        add("Bookmarks", book.bookmarks.isEmpty ? nil : "\(book.bookmarks.count)")
+        return f
+    }
+
+    private var calibre: [BookMetadata.Field] {
+        var f: [BookMetadata.Field] = []
+        if !meta.titleSort.isEmpty { f.append(.init(label: "Title sort", value: meta.titleSort)) }
+        if !meta.authorSort.isEmpty { f.append(.init(label: "Author sort", value: meta.authorSort)) }
+        return f + meta.custom
+    }
+
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    HStack(alignment: .top, spacing: 16) {
-                        BookCover(book: book).frame(width: 96)
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(book.title).font(.headline)
-                            Text(book.displayAuthor).foregroundStyle(.secondary)
-                            Text("\(book.format.label) · \(ByteCountFormatter.string(fromByteCount: book.fileSize, countStyle: .file))")
-                                .font(.caption).foregroundStyle(.secondary)
-                            Spacer(minLength: 4)
-                            Button {
-                                dismiss()
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { app.open(book) }
-                            } label: { Text(book.progress > 0 ? "Continue" : "Read").frame(minWidth: 90) }
-                                .buttonStyle(.borderedProminent)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+                    actions.padding(.horizontal).padding(.top, 18)
+                    facts.padding(.horizontal).padding(.top, 16)
+                    if !book.summary.isEmpty {
+                        section("About") {
+                            Text(book.summary).font(.body).foregroundStyle(.secondary).lineSpacing(3).textSelection(.enabled)
                         }
                     }
-                    .padding(.vertical, 6)
-                }
-                Section("Details") {
-                    TextField("Title", text: $book.title)
-                    TextField("Author", text: $book.author)
-                    if meta.authors.count > 3 {
-                        LabeledContent("All authors") { Text(meta.authors.joined(separator: " & ")).multilineTextAlignment(.trailing) }
-                    }
-                    if !meta.series.isEmpty {
-                        LabeledContent("Series", value: meta.seriesIndex.isEmpty ? meta.series : "\(meta.series) #\(meta.seriesIndex)")
-                    }
-                    if let r = meta.rating { LabeledContent("Rating", value: OPFMetadata.stars(r)) }
-                    if let d = meta.published { LabeledContent("Published", value: d.formatted(date: .abbreviated, time: .omitted)) }
-                    Picker("Status", selection: Binding(get: { book.status }, set: { LibraryActions.setStatus($0, for: book) })) {
-                        ForEach(ReadingStatus.allCases) { Text($0.label).tag($0) }
-                    }
-                    LabeledContent("File") {
-                        Text(book.sourceFileName.isEmpty ? book.format.label : "\(book.sourceFileName)")
-                            .multilineTextAlignment(.trailing).textSelection(.enabled)
-                    }
-                    LabeledContent("Progress", value: book.percentText)
-                    LabeledContent("Added", value: book.dateAdded.formatted(date: .abbreviated, time: .omitted))
-                    if let d = book.lastOpened { LabeledContent("Last read", value: d.formatted(.relative(presentation: .named))) }
-                    if !book.publisher.isEmpty { LabeledContent("Publisher", value: book.publisher) }
-                    if !book.language.isEmpty { LabeledContent("Language", value: OPFMetadata.languageName(book.language)) }
-                    LabeledContent("Highlights", value: "\(book.highlights.count)")
-                    if !book.highlights.isEmpty {
-                        ShareLink(item: book.highlightsMarkdown, subject: Text(book.title)) {
-                            Label("Export Highlights", systemImage: "square.and.arrow.up")
-                        }
-                    }
-                    if book.readingSeconds >= 60 {
-                        LabeledContent("Time read", value: StatsView.duration(book.readingSeconds))
-                    }
-                    LabeledContent("Bookmarks", value: "\(book.bookmarks.count)")
-                }
-                if !book.summary.isEmpty {
-                    Section("Description") { Text(book.summary).font(.callout) }
-                }
-                if !book.tags.isEmpty {
-                    Section {
-                        FlowLayout(spacing: 8) {
-                            ForEach(book.tags, id: \.self) { tag in
-                                Text(tag)
-                                    .font(.subheadline)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
-                                    .contextMenu {
-                                        Button(role: .destructive) { removeTag(tag) } label: {
-                                            Label("Remove Tag", systemImage: "tag.slash")
+                    if !book.tags.isEmpty {
+                        section("Tags", footer: "Long-press a tag to remove it.") {
+                            FlowLayout(spacing: 8) {
+                                ForEach(book.tags, id: \.self) { tag in
+                                    Text(tag)
+                                        .font(.subheadline)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                                        .contextMenu {
+                                            Button(role: .destructive) { removeTag(tag) } label: {
+                                                Label("Remove Tag", systemImage: "tag.slash")
+                                            }
                                         }
-                                    }
+                                }
                             }
                         }
-                        .padding(.vertical, 4)
-                    } header: {
-                        Text("Tags")
-                    } footer: {
-                        Text("Long-press a tag to remove it.")
+                    }
+                    card("Details", details)
+                    card("Contributors", meta.contributors)
+                    card("Identifiers", meta.identifiers)
+                    card("Calibre", calibre)
+                    card("Other", meta.other)
+                    if !meta.rights.isEmpty {
+                        section("Rights") { Text(meta.rights).font(.footnote).foregroundStyle(.secondary) }
                     }
                 }
-                fields("Contributors", meta.contributors)
-                fields("Identifiers", meta.identifiers, copyable: true)
-                if !meta.titleSort.isEmpty || !meta.authorSort.isEmpty || meta.calibreAdded != nil || !meta.custom.isEmpty {
-                    Section("Calibre") {
-                        if !meta.titleSort.isEmpty { LabeledContent("Title sort", value: meta.titleSort) }
-                        if !meta.authorSort.isEmpty { LabeledContent("Author sort", value: meta.authorSort) }
-                        if let d = meta.calibreAdded { LabeledContent("Added to Calibre", value: d.formatted(date: .abbreviated, time: .omitted)) }
-                        ForEach(meta.custom, id: \.self) { field in row(field) }
-                    }
+                .padding(.bottom, 32)
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel("Close")
                 }
-                fields("Other", meta.other)
-                if !meta.rights.isEmpty {
-                    Section("Rights") { Text(meta.rights).font(.footnote).foregroundStyle(.secondary) }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button { editing = true } label: { Label("Edit Details", systemImage: "pencil") }
+                        Button { collections = true } label: { Label("Add to Collection", systemImage: "rectangle.stack.badge.plus") }
+                        if !book.highlights.isEmpty {
+                            ShareLink(item: book.highlightsMarkdown, subject: Text(book.title)) {
+                                Label("Export Highlights", systemImage: "square.and.arrow.up")
+                            }
+                        }
+                    } label: { Image(systemName: "ellipsis") }
+                    .accessibilityLabel("More")
                 }
             }
-            .navigationTitle("Book Details")
+            .toolbarBackground(.hidden, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .sheet(isPresented: $editing) { EditDetailsView(book: book) }
+            .sheet(isPresented: $collections) { CollectionPicker(book: book) }
         }
     }
 
-    @ViewBuilder private func fields(_ title: String, _ items: [BookMetadata.Field], copyable: Bool = false) -> some View {
-        if !items.isEmpty {
-            Section(title) {
-                ForEach(items, id: \.self) { field in row(field, copyable: copyable) }
+    private var header: some View {
+        VStack(spacing: 0) {
+            BookCover(book: book).frame(width: 128)
+                .shadow(color: .black.opacity(0.35), radius: 16, y: 10)
+            Text(book.title)
+                .font(.title2.weight(.heavy))
+                .multilineTextAlignment(.center)
+                .padding(.top, 18)
+            Text(book.displayAuthor)
+                .font(.body)
+                .foregroundStyle(Color.accentColor)
+                .multilineTextAlignment(.center)
+                .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 24)
+        .padding(.top, 8)
+        .padding(.bottom, 22)
+        .background {
+            (CoverTint.color(for: book) ?? Color(uiColor: .secondarySystemBackground))
+                .opacity(0.45)
+                .ignoresSafeArea(edges: .top)
+                .padding(.top, -200)
+        }
+    }
+
+    private var actions: some View {
+        HStack(spacing: 10) {
+            Button {
+                dismiss()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { app.open(book) }
+            } label: {
+                Label(book.progress > 0 ? "Continue · \(book.percentText)" : "Read", systemImage: "play.fill")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 50)
+                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .foregroundStyle(Color.black)
             }
+            .buttonStyle(.plain)
+            Menu {
+                Picker("Status", selection: Binding(get: { book.status }, set: { LibraryActions.setStatus($0, for: book) })) {
+                    ForEach(ReadingStatus.allCases) { Label($0.label, systemImage: $0.icon).tag($0) }
+                }
+            } label: {
+                Image(systemName: book.status == .finished ? "checkmark.circle.fill" : "checkmark")
+                    .font(.title3.weight(.semibold))
+                    .frame(width: 50, height: 50)
+                    .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .foregroundStyle(book.status == .finished ? Color.accentColor : Color.primary)
+            }
+            .accessibilityLabel("Reading status: \(book.status.label)")
         }
     }
 
-    private func row(_ field: BookMetadata.Field, copyable: Bool = false) -> some View {
-        LabeledContent(field.label) {
-            Text(field.value).multilineTextAlignment(.trailing).textSelection(.enabled)
+    private var facts: some View {
+        HStack(spacing: 0) {
+            fact("FORMAT", book.format.label)
+            Divider().frame(height: 30)
+            fact("LANGUAGE", book.language.isEmpty ? "—" : OPFMetadata.languageName(book.language))
+            Divider().frame(height: 30)
+            fact("STATUS", book.status.label)
+            Divider().frame(height: 30)
+            fact("HIGHLIGHTS", "\(book.highlights.count)")
         }
-        .contextMenu {
-            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = field.value }
+        .padding(.vertical, 12)
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func fact(_ label: String, _ value: String) -> some View {
+        VStack(spacing: 3) {
+            Text(label).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            Text(value).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 4)
+    }
+
+    private func section<Content: View>(_ title: String, footer: String? = nil, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline)
+            content()
+            if let footer { Text(footer).font(.caption).foregroundStyle(.secondary) }
+        }
+        .padding(.horizontal)
+        .padding(.top, 22)
+    }
+
+    @ViewBuilder private func card(_ title: String, _ items: [BookMetadata.Field]) -> some View {
+        if !items.isEmpty {
+            section(title) {
+                VStack(spacing: 0) {
+                    ForEach(Array(items.enumerated()), id: \.offset) { i, field in
+                        HStack(alignment: .firstTextBaseline, spacing: 16) {
+                            Text(field.label).foregroundStyle(.secondary)
+                            Spacer(minLength: 8)
+                            Text(field.value).multilineTextAlignment(.trailing).textSelection(.enabled)
+                        }
+                        .font(.subheadline)
+                        .padding(.vertical, 12)
+                        .contentShape(Rectangle())
+                        .contextMenu {
+                            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = field.value }
+                        }
+                        if i < items.count - 1 { Divider() }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
         }
     }
 
@@ -135,6 +223,44 @@ struct BookInfoView: View {
             book.extraMetadata = m
         }
         try? book.modelContext?.save()
+    }
+}
+
+private struct EditDetailsView: View {
+    @Bindable var book: Book
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Title", text: $book.title)
+                TextField("Author", text: $book.author)
+            }
+            .navigationTitle("Edit Details")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { try? book.modelContext?.save(); dismiss() } } }
+        }
+        .presentationDetents([.medium])
+    }
+}
+
+/// Average colour of a book's cover, cached.
+@MainActor
+enum CoverTint {
+    private static var cache: [String: Color] = [:]
+    private static let context = CIContext(options: [.workingColorSpace: NSNull()])
+
+    static func color(for book: Book) -> Color? {
+        guard book.hasCover else { return nil }
+        let key = book.coverURL.path
+        if let c = cache[key] { return c }
+        guard let img = CoverCache.shared.image(at: book.coverURL), let ci = CIImage(image: img),
+              let filter = CIFilter(name: "CIAreaAverage", parameters: [kCIInputImageKey: ci, kCIInputExtentKey: CIVector(cgRect: ci.extent)]),
+              let out = filter.outputImage else { return nil }
+        var px = [UInt8](repeating: 0, count: 4)
+        context.render(out, toBitmap: &px, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
+        let c = Color(red: Double(px[0]) / 255, green: Double(px[1]) / 255, blue: Double(px[2]) / 255)
+        cache[key] = c
+        return c
     }
 }
 
