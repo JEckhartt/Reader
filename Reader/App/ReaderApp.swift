@@ -86,6 +86,7 @@ struct RootView: View {
         .sheet(isPresented: $app.showSettings) {
             SettingsView()
                 .environmentObject(settings)
+                .environmentObject(importer)
                 .environment(\.modelContext, context)
         }
         .overlay(alignment: .bottom) { ToastView() }

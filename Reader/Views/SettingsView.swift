@@ -6,6 +6,9 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Query private var books: [Book]
     @AppStorage("appearance") private var appearance = 0
+    @EnvironmentObject private var importer: BookImporter
+    @Environment(\.modelContext) private var context
+    @State private var confirmReset = false
 
     var body: some View {
         NavigationStack {
@@ -28,13 +31,52 @@ struct SettingsView: View {
                     LabeledContent("Space used", value: ByteCountFormatter.string(fromByteCount: BookStorage.size(of: BookStorage.booksDirectory), countStyle: .file))
                 }
                 Section {
+                    Button("Reset Everything", role: .destructive) { confirmReset = true }
+                } footer: {
+                    Text("Deletes all books, highlights, collections, stats and settings, and forgets the library folder. Your files and Calibre folder aren't touched.")
+                }
+                Section {
                     LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")
                 }
+            }
+            .confirmationDialog("Reset everything?", isPresented: $confirmReset, titleVisibility: .visible) {
+                Button("Reset Everything", role: .destructive) {
+                    resetEverything()
+                    dismiss()
+                }
+            } message: {
+                Text("This can't be undone.")
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
     }
-}
 
+    private func resetEverything() {
+        func wipe<T: PersistentModel>(_ type: T.Type) {
+            for o in (try? context.fetch(FetchDescriptor<T>())) ?? [] { context.delete(o) }
+        }
+        wipe(Annotation.self)
+        wipe(BookCollection.self)
+        wipe(Book.self)
+        wipe(ReadingDay.self)
+        wipe(FinishedEntry.self)
+        try? context.save()
+
+        let fm = FileManager.default
+        if let items = try? fm.contentsOfDirectory(at: BookStorage.booksDirectory, includingPropertiesForKeys: nil) {
+            for u in items { try? fm.removeItem(at: u) }
+        }
+        try? fm.removeItem(at: fm.temporaryDirectory)
+
+        if let id = Bundle.main.bundleIdentifier {
+            UserDefaults.standard.removePersistentDomain(forName: id)
+        }
+        settings.prefs = ReaderPrefs()
+        importer.libraryFolderName = nil
+        importer.report = nil
+        CoverVersion.shared.value += 1
+        importer.show("Everything has been reset.")
+    }
+}

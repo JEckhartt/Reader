@@ -170,7 +170,7 @@ final class BookImporter: ObservableObject {
 
     @Published var progressText: String?
     /// Name of the remembered library folder, if any.
-    @Published private(set) var libraryFolderName: String? = LibraryFolder.name
+    @Published var libraryFolderName: String? = LibraryFolder.name
 
     struct FolderItem: Sendable {
         let url: URL
