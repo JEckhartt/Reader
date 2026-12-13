@@ -23,7 +23,8 @@ final class FinishedEntry {
     }
 }
 
-/// A book you want to read that isn't in the library (from Goodreads "to-read").
+/// The old Want to Read list (removed). The model stays so existing libraries open
+/// without a migration; its rows are deleted at launch.
 @Model
 final class WantToRead {
     var id: UUID = UUID()
@@ -35,7 +36,6 @@ final class WantToRead {
     var year: Int = 0
     var added: Date = Date()
     var goodreadsID: String = ""
-    // Filled in from Google Books / Open Library when the book is first opened.
     var summary: String = ""
     var categories: [String] = []
     var publisher: String = ""
@@ -48,38 +48,21 @@ final class WantToRead {
     var sources: String = ""
     var fetched: Date?
 
-    var coverURL: URL { BookInfoFetcher.coverURL(for: id) }
+    init() {}
 
-    init(title: String, author: String) {
-        self.id = UUID()
-        self.title = title
-        self.author = author
+    static var oldCoversDirectory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("WantCovers", isDirectory: true)
     }
 
-    func deleteCover() {
-        try? FileManager.default.removeItem(at: coverURL)
-    }
-
-    /// Removes entries for a book that has just been added to the library.
+    /// Deletes what the old Want to Read list left behind.
     @MainActor
-    static func removeMatches(of book: Book, context: ModelContext) {
-        let list = (try? context.fetch(FetchDescriptor<WantToRead>())) ?? []
-        for w in list where BookMatch.same(book, title: w.title, author: w.author, isbns: [w.isbn]) {
-            w.deleteCover(); context.delete(w)
-        }
-    }
-
-    /// Removes every entry for a book that's already in the library.
-    @MainActor
-    static func pruneOwned(context: ModelContext) {
+    static func cleanUp(context: ModelContext) {
+        try? FileManager.default.removeItem(at: oldCoversDirectory)
         let list = (try? context.fetch(FetchDescriptor<WantToRead>())) ?? []
         guard !list.isEmpty else { return }
-        let index = BookMatch.Index((try? context.fetch(FetchDescriptor<Book>())) ?? [])
-        var changed = false
-        for w in list where index.find(title: w.title, author: w.author, isbns: [w.isbn]) != nil {
-            w.deleteCover(); context.delete(w); changed = true
-        }
-        if changed { try? context.save() }
+        for w in list { context.delete(w) }
+        try? context.save()
     }
 }
 
@@ -186,7 +169,6 @@ enum GoodreadsImport {
         var noDate = 0
         var dnfTagged: [String] = []
         var dnfNotInLibrary = 0
-        var wantToRead = 0
     }
 
     /// Replaces the whole finished history with the file's read books.
@@ -208,12 +190,9 @@ enum GoodreadsImport {
         func col(_ name: String) -> Int? { header.firstIndex(of: name) }
         guard let iTitle = col("Title"), let iShelf = col("Exclusive Shelf") else { throw ReaderError("This isn't a Goodreads library export.") }
         let iAuthor = col("Author"), iRead = col("Date Read"), iIsbn = col("ISBN"), iIsbn13 = col("ISBN13")
-        let iPages = col("Number of Pages"), iYear = col("Original Publication Year"), iYear2 = col("Year Published")
-        let iAdded = col("Date Added"), iID = col("Book Id")
 
-        // Clear the history and the want-to-read list, then fill them from the file.
+        // Clear the history, then fill it from the file.
         for e in (try? context.fetch(FetchDescriptor<FinishedEntry>())) ?? [] { context.delete(e) }
-        for e in (try? context.fetch(FetchDescriptor<WantToRead>())) ?? [] { e.deleteCover(); context.delete(e) }
 
         let library = BookMatch.Index((try? context.fetch(FetchDescriptor<Book>())) ?? [])
         var r = Result()
@@ -227,19 +206,6 @@ enum GoodreadsImport {
                 guard let d = parseDate(v(iRead)) else { r.noDate += 1; continue }
                 context.insert(FinishedEntry(title: title, author: author, date: d, source: "goodreads"))
                 r.imported += 1
-            case "to-read":
-                let isbns = [cleanISBN(v(iIsbn13)), cleanISBN(v(iIsbn))].filter { !$0.isEmpty }
-                guard library.find(title: title, author: author, isbns: isbns) == nil else { continue }
-                let (clean, series) = splitSeries(title)
-                let w = WantToRead(title: clean, author: author)
-                w.series = series
-                w.isbn = isbns.first ?? ""
-                w.pages = Int(v(iPages)) ?? 0
-                w.year = Int(v(iYear)) ?? Int(v(iYear2)) ?? 0
-                w.added = parseDate(v(iAdded)) ?? Date()
-                w.goodreadsID = v(iID)
-                context.insert(w)
-                r.wantToRead += 1
             case "did-not-finish":
                 let isbns = [cleanISBN(v(iIsbn)), cleanISBN(v(iIsbn13))].filter { !$0.isEmpty }
                 if let b = library.find(title: title, author: author, isbns: isbns) {

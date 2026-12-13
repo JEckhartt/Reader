@@ -2,16 +2,15 @@ import SwiftData
 import SwiftUI
 
 enum LibraryBrowse: String, CaseIterable, Identifiable {
-    case books, authors, series, tags, want
+    case books, authors, series, tags
     var id: String { rawValue }
-    var label: String { self == .want ? "Want to Read" : rawValue.capitalized }
+    var label: String { rawValue.capitalized }
     var singular: String {
         switch self {
         case .books: return "book"
         case .authors: return "author"
         case .series: return "series"
         case .tags: return "tag"
-        case .want: return "book"
         }
     }
 }
@@ -52,8 +51,6 @@ struct LibraryView: View {
     @State private var manageCollections = false
     @State private var selection: Set<UUID>?
     @AppStorage("libraryBrowse") private var browseRaw = LibraryBrowse.books.rawValue
-    @Query private var wantList: [WantToRead]
-    private var hasWant: Bool { !wantList.isEmpty }
     @EnvironmentObject private var importer: BookImporter
 
     private var browse: LibraryBrowse { LibraryBrowse(rawValue: browseRaw) ?? .books }
@@ -82,7 +79,7 @@ struct LibraryView: View {
             case .authors: for a in b.authorList { map[a, default: []].append(b) }
             case .series: if !b.series.isEmpty { map[b.series, default: []].append(b) }
             case .tags: for t in b.tags { map[t, default: []].append(b) }
-            case .books, .want: break
+            case .books: break
             }
         }
         let q = search.trimmed.lowercased()
@@ -163,9 +160,7 @@ struct LibraryView: View {
                     ScrollView {
                         browseBar
                         if browse == .books { filterBar }
-                        if browse == .want {
-                            WantToReadList(search: search)
-                        } else if browse != .books {
+                        if browse != .books {
                             groupList
                         } else if visible.isEmpty {
                             Text(search.isEmpty ? "Nothing here yet." : "No matches.")
@@ -248,7 +243,7 @@ struct LibraryView: View {
     private var browseBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(LibraryBrowse.allCases.filter { $0 != .want || hasWant || browse == .want }) { b in
+                ForEach(LibraryBrowse.allCases) { b in
                     let on = browse == b
                     Button { withAnimation(.snappy) { browseRaw = b.rawValue } } label: {
                         Text(b.label)
@@ -460,7 +455,7 @@ struct BookGroupView: View {
             return books.filter { $0.series == name }.sorted { $0.seriesIndex < $1.seriesIndex }
         case .tags:
             return books.filter { $0.tags.contains(name) }
-        case .books, .want:
+        case .books:
             return books
         }
     }
@@ -509,220 +504,5 @@ struct StackedCovers: View {
             }
         }
         .frame(width: 76, height: 82, alignment: .topLeading)
-    }
-}
-
-/// Goodreads "to-read" books that aren't in the library.
-struct WantToReadList: View {
-    let search: String
-    @Query(sort: \WantToRead.added, order: .reverse) private var list: [WantToRead]
-    @Environment(\.modelContext) private var context
-    @State private var opened: WantToRead?
-
-    private var shown: [WantToRead] {
-        let q = search.trimmed.lowercased()
-        guard !q.isEmpty else { return list }
-        return list.filter { $0.title.lowercased().contains(q) || $0.author.lowercased().contains(q) || $0.series.lowercased().contains(q) }
-    }
-
-    var body: some View {
-        if shown.isEmpty {
-            Text(search.isEmpty ? "Nothing here yet. Import your Goodreads export from Stats." : "No matches.")
-                .foregroundStyle(.secondary).multilineTextAlignment(.center).padding(40)
-        } else {
-            Text("\(shown.count) book\(shown.count == 1 ? "" : "s") · not in your library")
-                .font(.footnote).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal)
-            LazyVStack(spacing: 0) {
-                ForEach(shown) { w in
-                    Button { opened = w } label: {
-                    HStack(spacing: 14) {
-                        WantCover(item: w).frame(width: 46)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(w.title).font(.body.weight(.medium)).lineLimit(2)
-                            Text(w.author.isEmpty ? "Unknown author" : w.author).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                            let bits = [w.series, w.year > 0 ? String(w.year) : "", w.pages > 0 ? "\(w.pages) pages" : ""].filter { !$0.isEmpty }
-                            if !bits.isEmpty {
-                                Text(bits.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                            }
-                        }
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                    }
-                    .padding(.vertical, 6)
-                    .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        Button(role: .destructive) {
-                            w.deleteCover()
-                            context.delete(w)
-                            try? context.save()
-                        } label: { Label("Remove from Want to Read", systemImage: "minus.circle") }
-                    }
-                    Divider().padding(.leading, 60)
-                }
-            }
-            .padding(.horizontal)
-            .sheet(item: $opened) { WantToReadDetail(item: $0) }
-        }
-    }
-}
-
-struct WantCover: View {
-    let item: WantToRead
-    var body: some View {
-        CoverImage(url: item.hasCover ? item.coverURL : nil, title: item.title, author: item.author)
-    }
-}
-
-/// Overview of a Want to Read book. Looks the book up online the first time it's opened.
-struct WantToReadDetail: View {
-    @Bindable var item: WantToRead
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.modelContext) private var context
-    @State private var loading = false
-    @State private var failed: String?
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    VStack(spacing: 0) {
-                        WantCover(item: item).frame(width: 128).shadow(color: .black.opacity(0.35), radius: 16, y: 10)
-                        Text(item.title).font(.title2.weight(.heavy)).multilineTextAlignment(.center).padding(.top, 18)
-                        Text(item.author.isEmpty ? "Unknown author" : item.author).foregroundStyle(Color.accentColor).padding(.top, 4)
-                        if !item.series.isEmpty {
-                            Text(item.series).font(.subheadline).foregroundStyle(.secondary).padding(.top, 2)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 24)
-                    .padding(.top, 8)
-
-                    facts.padding(.horizontal).padding(.top, 20)
-
-                    if loading {
-                        HStack(spacing: 10) { ProgressView(); Text("Looking up this book…").foregroundStyle(.secondary) }
-                            .frame(maxWidth: .infinity).padding(.top, 28)
-                    } else if let failed {
-                        VStack(spacing: 10) {
-                            Text(failed).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                            Button("Try Again") { Task { await load(force: true) } }
-                        }
-                        .frame(maxWidth: .infinity).padding(.top, 28).padding(.horizontal)
-                    } else if item.fetched != nil && !item.foundOnline {
-                        Text("No information found online for this book.")
-                            .foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 28)
-                    }
-
-                    if !item.summary.isEmpty {
-                        block("About") { Text(item.summary).foregroundStyle(.secondary).lineSpacing(3).textSelection(.enabled) }
-                    }
-                    if !item.categories.isEmpty {
-                        block("Categories") {
-                            FlowLayout(spacing: 8) {
-                                ForEach(item.categories, id: \.self) { c in
-                                    Text(c).font(.subheadline).padding(.horizontal, 12).padding(.vertical, 6)
-                                        .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
-                                }
-                            }
-                        }
-                    }
-                    detailsCard
-                    if item.fetched != nil && item.foundOnline {
-                        Text(item.sources.isEmpty ? "Cover from Open Library." : "Information from \(item.sources).")
-                            .font(.caption).foregroundStyle(.secondary).padding(.horizontal).padding(.top, 16)
-                    }
-                }
-                .padding(.bottom, 32)
-            }
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("Close")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button { Task { await load(force: true) } } label: { Label("Look Up Again", systemImage: "arrow.clockwise") }
-                        Button(role: .destructive) {
-                            item.deleteCover()
-                            context.delete(item)
-                            try? context.save()
-                            dismiss()
-                        } label: { Label("Remove from Want to Read", systemImage: "minus.circle") }
-                    } label: { Image(systemName: "ellipsis") }
-                    .accessibilityLabel("More")
-                }
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .task { await load(force: false) }
-        }
-    }
-
-    private func load(force: Bool) async {
-        guard force || item.fetched == nil, !loading else { return }
-        loading = true
-        failed = nil
-        do {
-            try await BookInfoFetcher.fetch(item)
-        } catch {
-            failed = "Couldn't look up this book. Check your connection."
-        }
-        loading = false
-    }
-
-    private var facts: some View {
-        let cells: [(String, String)] = [
-            ("PAGES", item.pages > 0 ? "\(item.pages)" : "—"),
-            ("YEAR", item.year > 0 ? String(item.year) : "—"),
-            ("LANGUAGE", item.language.isEmpty ? "—" : OPFMetadata.languageName(item.language)),
-        ]
-        return HStack(spacing: 0) {
-            ForEach(Array(cells.enumerated()), id: \.offset) { i, c in
-                if i > 0 { Divider().frame(height: 30) }
-                VStack(spacing: 3) {
-                    Text(c.0).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
-                    Text(c.1).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
-                }
-                .frame(maxWidth: .infinity)
-            }
-        }
-        .padding(.vertical, 12)
-        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-    }
-
-    private func block<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline)
-            content()
-        }
-        .padding(.horizontal)
-        .padding(.top, 22)
-    }
-
-    @ViewBuilder private var detailsCard: some View {
-        let rows: [(String, String)] = [
-            ("Publisher", item.publisher),
-            ("Published", item.published),
-            ("ISBN", item.isbn),
-            ("Added on Goodreads", item.added.formatted(date: .abbreviated, time: .omitted)),
-        ].filter { !$0.1.isEmpty }
-        block("Details") {
-            VStack(spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { i, r in
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(r.0).foregroundStyle(.secondary)
-                        Spacer(minLength: 8)
-                        Text(r.1).multilineTextAlignment(.trailing).textSelection(.enabled)
-                    }
-                    .font(.subheadline)
-                    .padding(.vertical, 12)
-                    if i < rows.count - 1 { Divider() }
-                }
-            }
-            .padding(.horizontal, 16)
-            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        }
     }
 }

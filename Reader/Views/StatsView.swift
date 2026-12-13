@@ -103,7 +103,7 @@ struct StatsView: View {
             .confirmationDialog("Import Goodreads CSV?", isPresented: $confirmImport, titleVisibility: .visible) {
                 Button("Choose File") { pickCSV = true }
             } message: {
-                Text("Your finished-books history and Want to Read list are replaced by the file. Reading time isn't changed.")
+                Text("Your finished-books history is replaced by the file. Reading time isn't changed.")
             }
             .fileImporter(isPresented: $pickCSV, allowedContentTypes: [.commaSeparatedText, .plainText, .data]) { result in
                 guard case .success(let url) = result else { return }
@@ -111,7 +111,6 @@ struct StatsView: View {
                     let r = try GoodreadsImport.run(url, context: context)
                     var parts = ["Imported \(r.imported) finished book\(r.imported == 1 ? "" : "s")"]
                     if r.noDate > 0 { parts.append("\(r.noDate) without read date skipped") }
-                    if r.wantToRead > 0 { parts.append("\(r.wantToRead) added to Want to Read") }
                     if !r.dnfTagged.isEmpty { parts.append("\(r.dnfTagged.count) tagged “\(FinishedLog.dnfTag)”") }
                     importer.show(parts.joined(separator: " · "), seconds: 10)
                 } catch {
