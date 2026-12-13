@@ -62,6 +62,7 @@ struct SettingsView: View {
         wipe(Book.self)
         wipe(ReadingDay.self)
         wipe(FinishedEntry.self)
+        wipe(WantToRead.self)
         try? context.save()
 
         let fm = FileManager.default

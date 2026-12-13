@@ -2,15 +2,16 @@ import SwiftData
 import SwiftUI
 
 enum LibraryBrowse: String, CaseIterable, Identifiable {
-    case books, authors, series, tags
+    case books, authors, series, tags, want
     var id: String { rawValue }
-    var label: String { rawValue.capitalized }
+    var label: String { self == .want ? "Want to Read" : rawValue.capitalized }
     var singular: String {
         switch self {
         case .books: return "book"
         case .authors: return "author"
         case .series: return "series"
         case .tags: return "tag"
+        case .want: return "book"
         }
     }
 }
@@ -51,6 +52,8 @@ struct LibraryView: View {
     @State private var manageCollections = false
     @State private var selection: Set<UUID>?
     @AppStorage("libraryBrowse") private var browseRaw = LibraryBrowse.books.rawValue
+    @Query private var wantList: [WantToRead]
+    private var hasWant: Bool { !wantList.isEmpty }
     @EnvironmentObject private var importer: BookImporter
 
     private var browse: LibraryBrowse { LibraryBrowse(rawValue: browseRaw) ?? .books }
@@ -78,7 +81,7 @@ struct LibraryView: View {
             case .authors: for a in b.authorList { map[a, default: []].append(b) }
             case .series: if !b.series.isEmpty { map[b.series, default: []].append(b) }
             case .tags: for t in b.tags { map[t, default: []].append(b) }
-            case .books: break
+            case .books, .want: break
             }
         }
         let q = search.trimmed.lowercased()
@@ -159,7 +162,9 @@ struct LibraryView: View {
                     ScrollView {
                         browseBar
                         if browse == .books { filterBar }
-                        if browse != .books {
+                        if browse == .want {
+                            WantToReadList(search: search)
+                        } else if browse != .books {
                             groupList
                         } else if visible.isEmpty {
                             Text(search.isEmpty ? "Nothing here yet." : "No matches.")
@@ -242,7 +247,7 @@ struct LibraryView: View {
     private var browseBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(LibraryBrowse.allCases) { b in
+                ForEach(LibraryBrowse.allCases.filter { $0 != .want || hasWant || browse == .want }) { b in
                     let on = browse == b
                     Button { withAnimation(.snappy) { browseRaw = b.rawValue } } label: {
                         Text(b.label)
@@ -454,7 +459,7 @@ struct BookGroupView: View {
             return books.filter { $0.series == name }.sorted { $0.seriesIndex < $1.seriesIndex }
         case .tags:
             return books.filter { $0.tags.contains(name) }
-        case .books:
+        case .books, .want:
             return books
         }
     }
@@ -503,5 +508,59 @@ struct StackedCovers: View {
             }
         }
         .frame(width: 76, height: 82, alignment: .topLeading)
+    }
+}
+
+/// Goodreads "to-read" books that aren't in the library.
+struct WantToReadList: View {
+    let search: String
+    @Query(sort: \WantToRead.added, order: .reverse) private var list: [WantToRead]
+    @Environment(\.modelContext) private var context
+
+    private var shown: [WantToRead] {
+        let q = search.trimmed.lowercased()
+        guard !q.isEmpty else { return list }
+        return list.filter { $0.title.lowercased().contains(q) || $0.author.lowercased().contains(q) || $0.series.lowercased().contains(q) }
+    }
+
+    var body: some View {
+        if shown.isEmpty {
+            Text(search.isEmpty ? "Nothing here yet. Import your Goodreads export from Stats." : "No matches.")
+                .foregroundStyle(.secondary).multilineTextAlignment(.center).padding(40)
+        } else {
+            Text("\(shown.count) book\(shown.count == 1 ? "" : "s") · not in your library")
+                .font(.footnote).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal)
+            LazyVStack(spacing: 0) {
+                ForEach(shown) { w in
+                    HStack(spacing: 14) {
+                        GeneratedCover(title: w.title, author: w.author)
+                            .aspectRatio(2.0 / 3.0, contentMode: .fit)
+                            .frame(width: 46)
+                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(w.title).font(.body.weight(.medium)).lineLimit(2)
+                            Text(w.author.isEmpty ? "Unknown author" : w.author).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                            let bits = [w.series, w.year > 0 ? String(w.year) : "", w.pages > 0 ? "\(w.pages) pages" : ""].filter { !$0.isEmpty }
+                            if !bits.isEmpty {
+                                Text(bits.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            context.delete(w)
+                            try? context.save()
+                        } label: { Label("Remove from Want to Read", systemImage: "minus.circle") }
+                    }
+                    Divider().padding(.leading, 60)
+                }
+            }
+            .padding(.horizontal)
+        }
     }
 }

@@ -14,7 +14,7 @@ struct ReaderApp: App {
                 .environmentObject(settings)
                 .environmentObject(importer)
         }
-        .modelContainer(for: [Book.self, Annotation.self, BookCollection.self, ReadingDay.self, FinishedEntry.self])
+        .modelContainer(for: [Book.self, Annotation.self, BookCollection.self, ReadingDay.self, FinishedEntry.self, WantToRead.self])
     }
 }
 

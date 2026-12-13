@@ -23,6 +23,39 @@ final class FinishedEntry {
     }
 }
 
+/// A book you want to read that isn't in the library (from Goodreads "to-read").
+@Model
+final class WantToRead {
+    var id: UUID = UUID()
+    var title: String = ""
+    var series: String = ""
+    var author: String = ""
+    var isbn: String = ""
+    var pages: Int = 0
+    var year: Int = 0
+    var added: Date = Date()
+    var goodreadsID: String = ""
+
+    init(title: String, author: String) {
+        self.id = UUID()
+        self.title = title
+        self.author = author
+    }
+
+    /// Removes entries for a book that has just been added to the library.
+    @MainActor
+    static func removeMatches(of book: Book, context: ModelContext) {
+        let list = (try? context.fetch(FetchDescriptor<WantToRead>())) ?? []
+        let t = GoodreadsImport.normalize(book.title)
+        let authors = Set(([book.author] + book.authorList).map(GoodreadsImport.normalize))
+        for w in list {
+            let sameISBN = !w.isbn.isEmpty && w.isbn == book.isbn
+            let sameTitle = GoodreadsImport.normalize(w.title) == t && authors.contains(GoodreadsImport.normalize(w.author))
+            if sameISBN || sameTitle { context.delete(w) }
+        }
+    }
+}
+
 enum FinishedLog {
     static let dnfTag = "Did not finish"
 
@@ -63,6 +96,7 @@ enum GoodreadsImport {
         var noDate = 0
         var dnfTagged: [String] = []
         var dnfNotInLibrary = 0
+        var wantToRead = 0
     }
 
     /// Replaces the whole finished history with the file's read books.
@@ -84,9 +118,12 @@ enum GoodreadsImport {
         func col(_ name: String) -> Int? { header.firstIndex(of: name) }
         guard let iTitle = col("Title"), let iShelf = col("Exclusive Shelf") else { throw ReaderError("This isn't a Goodreads library export.") }
         let iAuthor = col("Author"), iRead = col("Date Read"), iIsbn = col("ISBN"), iIsbn13 = col("ISBN13")
+        let iPages = col("Number of Pages"), iYear = col("Original Publication Year"), iYear2 = col("Year Published")
+        let iAdded = col("Date Added"), iID = col("Book Id")
 
-        // Clear the history, then fill it from the file.
+        // Clear the history and the want-to-read list, then fill them from the file.
         for e in (try? context.fetch(FetchDescriptor<FinishedEntry>())) ?? [] { context.delete(e) }
+        for e in (try? context.fetch(FetchDescriptor<WantToRead>())) ?? [] { context.delete(e) }
 
         let library = (try? context.fetch(FetchDescriptor<Book>())) ?? []
         var r = Result()
@@ -100,6 +137,19 @@ enum GoodreadsImport {
                 guard let d = parseDate(v(iRead)) else { r.noDate += 1; continue }
                 context.insert(FinishedEntry(title: title, author: author, date: d, source: "goodreads"))
                 r.imported += 1
+            case "to-read":
+                let isbns = [cleanISBN(v(iIsbn13)), cleanISBN(v(iIsbn))].filter { !$0.isEmpty }
+                guard match(title: title, author: author, isbns: isbns, in: library) == nil else { continue }
+                let (clean, series) = splitSeries(title)
+                let w = WantToRead(title: clean, author: author)
+                w.series = series
+                w.isbn = isbns.first ?? ""
+                w.pages = Int(v(iPages)) ?? 0
+                w.year = Int(v(iYear)) ?? Int(v(iYear2)) ?? 0
+                w.added = parseDate(v(iAdded)) ?? Date()
+                w.goodreadsID = v(iID)
+                context.insert(w)
+                r.wantToRead += 1
             case "did-not-finish":
                 let isbns = [cleanISBN(v(iIsbn)), cleanISBN(v(iIsbn13))].filter { !$0.isEmpty }
                 if let b = match(title: title, author: author, isbns: isbns, in: library) {
@@ -120,6 +170,14 @@ enum GoodreadsImport {
         if let b = books.first(where: { !$0.isbn.isEmpty && isbns.contains($0.isbn) }) { return b }
         let t = normalize(title), a = normalize(author)
         return books.first { normalize($0.title) == t && ($0.authorList.contains { normalize($0) == a } || normalize($0.author) == a) }
+    }
+
+    /// "Crystal Singer (Crystal Singer, #1)" → ("Crystal Singer", "Crystal Singer #1").
+    static func splitSeries(_ title: String) -> (String, String) {
+        guard let r = title.range(of: "\\s*\\(([^()]*#[^()]*)\\)\\s*$", options: .regularExpression) else { return (title, "") }
+        let inner = title[r].trimmingCharacters(in: CharacterSet(charactersIn: " ()"))
+        let series = inner.replacingOccurrences(of: ",\\s*#", with: " #", options: .regularExpression)
+        return (String(title[..<r.lowerBound]), series)
     }
 
     /// "Crystal Singer (Crystal Singer, #1)" → "crystal singer".

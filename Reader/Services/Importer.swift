@@ -100,6 +100,7 @@ final class BookImporter: ObservableObject {
         book.fileName = fileName
         if let sidecar { Self.applyKobo(sidecar, to: book) }
         context.insert(book)
+        WantToRead.removeMatches(of: book, context: context)
         try? context.save()
         return title
     }
