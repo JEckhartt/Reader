@@ -31,6 +31,5 @@ struct AddBooksMenuItems: View {
         }
         Button { app.present(.files) } label: { Label("Import Files", systemImage: "doc") }
         Button { app.present(.folder) } label: { Label("Import Folder", systemImage: "folder") }
-        Button { app.showLinkPrompt = true } label: { Label("From Link", systemImage: "link") }
     }
 }

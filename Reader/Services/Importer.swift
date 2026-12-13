@@ -2,34 +2,6 @@ import Foundation
 import SwiftData
 import SwiftUI
 
-enum RemoteSource {
-    static func resolve(_ input: String) -> URL? {
-        var s = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !s.isEmpty else { return nil }
-        if !s.lowercased().hasPrefix("http") { s = "https://" + s }
-        guard let url = URL(string: s), url.host != nil else { return nil }
-        return url
-    }
-
-    static func download(_ url: URL) async throws -> (URL, String) {
-        var request = URLRequest(url: url)
-        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
-        let (tmp, response) = try await URLSession.shared.download(for: request)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            throw ReaderError("Download failed (HTTP \(http.statusCode)).")
-        }
-        var name = response.suggestedFilename ?? url.lastPathComponent
-        if name.isEmpty || name == "download" || name == "export" { name = "Book" }
-        let dir = try BookStorage.makeTempDirectory()
-        let dest = dir.appendingPathComponent(name)
-        try FileManager.default.moveItem(at: tmp, to: dest)
-        if (response.mimeType ?? "").contains("html") && BookProcessor.sniff(dest) != .epub && BookProcessor.sniff(dest) != .pdf {
-            throw ReaderError("That link opened a web page, not a book file.")
-        }
-        return (dest, name)
-    }
-}
-
 @MainActor
 final class BookImporter: ObservableObject {
     @Published var busy = false
@@ -93,31 +65,6 @@ final class BookImporter: ObservableObject {
         }
         report(added: added, failures: failures)
         return added.count
-    }
-
-    func importRemote(_ input: String, context: ModelContext) async -> Bool {
-        guard let url = RemoteSource.resolve(input) else {
-            show("That doesn't look like a link.")
-            return false
-        }
-        busy = true
-        defer { busy = false; progressText = nil }
-        do {
-            let (file, name) = try await RemoteSource.download(url)
-            let processed = try await Task.detached(priority: .userInitiated) { () throws -> ProcessedBook in
-                defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-                return try BookProcessor.process(fileAt: file, originalName: name)
-            }.value
-            if let title = insert(processed, context: context) {
-                report(added: [title], failures: [])
-                return true
-            }
-            report(added: [], failures: [])
-            return false
-        } catch {
-            show(error.localizedDescription)
-            return false
-        }
     }
 
     /// Adds a processed book. Returns nil (and removes its files) when it's already in the library;
