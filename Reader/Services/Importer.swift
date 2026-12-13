@@ -137,6 +137,7 @@ final class BookImporter: ObservableObject {
         book.language = sidecar?.language.flatMap { $0.isEmpty ? nil : $0 } ?? p.language
         book.fileSize = p.fileSize
         book.hasCover = p.hasCover || sidecar?.hasCover == true
+        if let m = sidecar?.metadata, !m.isEmpty { book.extraMetadata = m }
         context.insert(book)
         try? context.save()
         return title
@@ -249,6 +250,7 @@ struct Sidecar: Sendable {
     var summary: String?
     var publisher: String?
     var language: String?
+    var metadata: BookMetadata?
     var hasCover = false
 
     /// Reads metadata.opf / cover.jpg from the book's folder. The cover is saved into the
@@ -258,24 +260,17 @@ struct Sidecar: Sendable {
         var out = Sidecar()
         var found = false
 
-        if let data = read(dir.appendingPathComponent("metadata.opf")) {
+        if let data = read(dir.appendingPathComponent("metadata.opf")), let opf = OPFMetadata.parse(data) {
             found = true
-            let root = XMLTreeBuilder.parseLenient(data)
-            if let meta = root.first("metadata") {
-                out.title = meta.first("title")?.cleanText
-                let creators = meta.all("creator")
-                let authors = creators.filter { ($0.attr("role") ?? "aut") == "aut" }.map(\.cleanText).filter { !$0.isEmpty }
-                if !authors.isEmpty { out.author = authors.prefix(3).joined(separator: " & ") }
-                if let desc = meta.first("description")?.allText {
-                    out.summary = plain(desc)
-                }
-                out.publisher = meta.first("publisher")?.cleanText
-                out.language = meta.first("language")?.cleanText
-            }
+            out.title = opf.title
+            out.author = opf.author
+            out.summary = opf.summary
+            out.publisher = opf.publisher
+            out.language = opf.language
+            out.metadata = opf.metadata
         }
 
-        let coverNames = ["cover.jpg", "cover.jpeg", "cover.png"]
-        for name in coverNames {
+        for name in ["cover.jpg", "cover.jpeg", "cover.png"] {
             if let data = read(dir.appendingPathComponent(name)), let img = UIImage(data: data) {
                 found = true
                 let dest = folder.appendingPathComponent("cover.jpg")
@@ -295,17 +290,5 @@ struct Sidecar: Sendable {
             result = try? Data(contentsOf: u)
         }
         return result
-    }
-
-    /// Calibre stores the description as HTML.
-    private static func plain(_ html: String) -> String {
-        var s = html.replacingOccurrences(of: "<(br|/p|/div|/li)[^>]*>", with: "\n", options: [.regularExpression, .caseInsensitive])
-        s = s.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-        for (k, v) in ["&nbsp;": " ", "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&apos;": "'"] {
-            s = s.replacingOccurrences(of: k, with: v)
-        }
-        s = s.replacingOccurrences(of: "[ \t]+", with: " ", options: .regularExpression)
-        s = s.replacingOccurrences(of: "\\s*\n\\s*(\n\\s*)+", with: "\n\n", options: .regularExpression)
-        return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

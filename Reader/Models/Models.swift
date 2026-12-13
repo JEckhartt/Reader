@@ -78,6 +78,8 @@ final class Book {
     var language: String = ""
     var fileSize: Int64 = 0
     var hasCover: Bool = false
+    /// JSON-encoded BookMetadata (series, tags, identifiers, Calibre columns, …).
+    var metadataJSON: String = ""
 
     @Relationship(deleteRule: .cascade, inverse: \Annotation.book)
     var annotations: [Annotation] = []
@@ -108,6 +110,16 @@ final class Book {
     }
 
     var coverURL: URL { folderURL.appendingPathComponent("cover.jpg") }
+
+    var extraMetadata: BookMetadata {
+        get {
+            guard !metadataJSON.isEmpty, let m = try? JSONDecoder().decode(BookMetadata.self, from: Data(metadataJSON.utf8)) else { return BookMetadata() }
+            return m
+        }
+        set {
+            metadataJSON = newValue.isEmpty ? "" : (try? String(decoding: JSONEncoder().encode(newValue), as: UTF8.self)) ?? ""
+        }
+    }
 
     var displayAuthor: String { author.isEmpty ? "Unknown author" : author }
 
