@@ -28,15 +28,16 @@ enum PageEstimator {
         return s.trimmingCharacters(in: .whitespaces).count
     }
 
-    /// Fills in the estimate for every book that doesn't have one yet.
+    /// Fills in the estimate for every book that doesn't have one yet. Counts off the main
+    /// thread and saves once, so the views refresh once instead of once per book.
+    /// Books that can't be counted get -1, so they aren't counted again at every launch.
     @MainActor
     static func fillMissing(context: ModelContext) async {
         let books = ((try? context.fetch(FetchDescriptor<Book>())) ?? []).filter { $0.estimatedPages == 0 && $0.format != .pdf }
-        for book in books {
-            let folder = book.folderURL
-            let pages = await Task.detached(priority: .utility) { estimate(folder: folder) }.value
-            if pages > 0 { book.estimatedPages = pages }
-        }
-        if !books.isEmpty { try? context.save() }
+        guard !books.isEmpty else { return }
+        let folders = books.map(\.folderURL)
+        let counts = await Task.detached(priority: .utility) { folders.map { estimate(folder: $0) } }.value
+        for (book, pages) in zip(books, counts) { book.estimatedPages = pages > 0 ? pages : -1 }
+        try? context.save()
     }
 }

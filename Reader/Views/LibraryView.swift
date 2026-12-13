@@ -572,17 +572,7 @@ struct WantToReadList: View {
 struct WantCover: View {
     let item: WantToRead
     var body: some View {
-        Color.clear
-            .aspectRatio(2.0 / 3.0, contentMode: .fit)
-            .overlay {
-                if item.hasCover, let img = CoverCache.shared.image(at: item.coverURL) {
-                    Image(uiImage: img).resizable().scaledToFill()
-                } else {
-                    GeneratedCover(title: item.title, author: item.author)
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+        CoverImage(url: item.hasCover ? item.coverURL : nil, title: item.title, author: item.author)
     }
 }
 

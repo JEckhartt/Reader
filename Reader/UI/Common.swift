@@ -21,19 +21,46 @@ struct BookCover: View {
     let book: Book
     @ObservedObject private var covers = CoverVersion.shared
     var body: some View {
-        let _ = covers.value
+        CoverImage(url: book.hasCover ? book.coverURL : nil, title: book.title, author: book.author, version: covers.value)
+            .background(
+                // A shadow on a plain shape is cheap; on the image itself it's redrawn every frame.
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(Color(uiColor: .secondarySystemBackground))
+                    .shadow(color: .black.opacity(0.18), radius: 4, x: 0, y: 2)
+            )
+    }
+}
+
+/// A cover image, decoded off the main thread; falls back to a generated cover.
+struct CoverImage: View {
+    let url: URL?
+    let title: String
+    let author: String
+    var version = 0
+    @State private var loaded: UIImage?
+    @State private var missing = false
+
+    var body: some View {
+        let img = loaded ?? url.flatMap { CoverCache.shared.cached(at: $0) }
         Color.clear
             .aspectRatio(2.0 / 3.0, contentMode: .fit)
             .overlay {
-                if book.hasCover, let img = CoverCache.shared.image(at: book.coverURL) {
+                if let img {
                     Image(uiImage: img).resizable().scaledToFill()
+                } else if url == nil || missing {
+                    GeneratedCover(title: title, author: author)
                 } else {
-                    GeneratedCover(title: book.title, author: book.author)
+                    Color(uiColor: .secondarySystemBackground)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
-            .shadow(color: .black.opacity(0.18), radius: 4, x: 0, y: 2)
+            .task(id: "\(url?.path ?? "")#\(version)") {
+                guard let url else { loaded = nil; return }
+                let img = await CoverCache.shared.load(url)
+                loaded = img
+                missing = img == nil
+            }
     }
 }
 

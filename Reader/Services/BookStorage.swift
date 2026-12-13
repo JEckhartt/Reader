@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import ImageIO
 
 enum BookStorage {
     static var booksDirectory: URL {
@@ -57,16 +58,41 @@ enum BookStorage {
     }
 }
 
-final class CoverCache {
+final class CoverCache: @unchecked Sendable {
     static let shared = CoverCache()
-    private let cache = NSCache<NSString, UIImage>()
+    private let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.totalCostLimit = 120 * 1024 * 1024
+        return c
+    }()
 
+    /// Already decoded, or nil. Cheap: safe to call while drawing.
+    func cached(at url: URL) -> UIImage? {
+        cache.object(forKey: url.path as NSString)
+    }
+
+    /// Loads, shrinks and decodes the cover (at most 720 px tall), then caches it.
     func image(at url: URL) -> UIImage? {
         let key = url.path as NSString
         if let img = cache.object(forKey: key) { return img }
-        guard let img = UIImage(contentsOfFile: url.path) else { return nil }
-        cache.setObject(img, forKey: key)
+        let opts = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, opts) else { return nil }
+        let thumb: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: 720,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, thumb as CFDictionary) else { return nil }
+        let img = UIImage(cgImage: cg)
+        cache.setObject(img, forKey: key, cost: cg.bytesPerRow * cg.height)
         return img
+    }
+
+    /// Same as image(at:), off the main thread.
+    func load(_ url: URL) async -> UIImage? {
+        if let img = cached(at: url) { return img }
+        return await Task.detached(priority: .userInitiated) { CoverCache.shared.image(at: url) }.value
     }
 
     func remove(_ url: URL) {
