@@ -249,6 +249,8 @@ final class BookImporter: ObservableObject {
         let accessing = folder.startAccessingSecurityScopedResource()
         defer {
             if accessing { folder.stopAccessingSecurityScopedResource() }
+            // The picker hands over a private copy of the folder; remove it once imported.
+            if DocumentPicker.isOwnCopy(folder) { try? FileManager.default.removeItem(at: folder) }
             busy = false
             progressText = nil
         }

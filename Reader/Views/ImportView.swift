@@ -83,7 +83,7 @@ struct ImportView: View {
     private func pickFiles() {
         DocumentPicker.shared.present { urls in
             guard !urls.isEmpty else { return }
-            importer.importFiles(urls, context: context)
+            importer.importFiles(urls, context: context, deleteSources: urls.allSatisfy { DocumentPicker.isOwnCopy($0) })
         }
     }
 

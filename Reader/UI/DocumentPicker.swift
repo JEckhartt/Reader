@@ -17,7 +17,7 @@ final class DocumentPicker: NSObject, UIDocumentPickerDelegate {
     }
 
     func present(completion: @escaping ([URL]) -> Void) {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: Self.bookTypes, asCopy: false)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: Self.bookTypes, asCopy: true)
         picker.allowsMultipleSelection = true
         picker.shouldShowFileExtensions = true
         picker.delegate = self
@@ -26,7 +26,7 @@ final class DocumentPicker: NSObject, UIDocumentPickerDelegate {
     }
 
     func presentFolder(completion: @escaping (URL) -> Void) {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: true)
         picker.allowsMultipleSelection = false
         picker.delegate = self
         self.completion = { urls in if let u = urls.first { completion(u) } }
@@ -41,6 +41,13 @@ final class DocumentPicker: NSObject, UIDocumentPickerDelegate {
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
         completion = nil
+    }
+
+    /// True for copies the picker placed inside our own container (safe to delete after import).
+    static func isOwnCopy(_ url: URL) -> Bool {
+        let home = URL(fileURLWithPath: NSHomeDirectory()).standardizedFileURL.resolvingSymlinksInPath().path
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        return path.hasPrefix(home + "/")
     }
 
     static func topViewController() -> UIViewController? {
