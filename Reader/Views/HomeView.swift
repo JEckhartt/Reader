@@ -49,7 +49,7 @@ struct HomeView: View {
                             app.tab = .library
                         })
                         shelf("Recently Added", Array(books.sorted { $0.addedDate > $1.addedDate }.prefix(12)))
-                        shelf("Unread", books.filter { $0.status == .unread })
+                        shelf("Unread", books.filter { $0.status == .unread && !$0.isDNF })
                     }
                 }
                 .padding(.top, 8)

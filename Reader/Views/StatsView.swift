@@ -266,29 +266,45 @@ private struct FinishedList: View {
     let year: Int
     @Query(sort: \FinishedEntry.date, order: .reverse) private var entries: [FinishedEntry]
     @Query private var books: [Book]
+    @Environment(\.modelContext) private var context
+    @State private var infoBook: Book?
 
     var body: some View {
+        let index = BookMatch.Index(books)
+        let shown = entries.filter { Calendar.current.component(.year, from: $0.date) == year }
         List {
-            ForEach(entries.filter { Calendar.current.component(.year, from: $0.date) == year }) { e in
+            ForEach(shown) { e in
                 let book = e.bookID.flatMap { id in books.first { $0.id == id } }
-                HStack(spacing: 12) {
-                    if let book {
-                        BookCover(book: book).frame(width: 36)
-                    } else {
-                        GeneratedCover(title: e.title, author: e.author)
-                            .aspectRatio(2.0 / 3.0, contentMode: .fit)
-                            .frame(width: 36)
-                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    ?? index.find(title: e.title, author: e.author, isbns: [])
+                Button {
+                    infoBook = book
+                } label: {
+                    HStack(spacing: 12) {
+                        CoverImage(url: book.flatMap { $0.hasCover ? $0.coverURL : nil }, title: e.title, author: e.author)
+                            .frame(width: 40)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(book?.title ?? GoodreadsImport.splitSeries(e.title).0).lineLimit(2)
+                            Text(e.author.isEmpty ? "Unknown author" : e.author).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer()
+                        Text(e.date.formatted(.dateTime.day().month(.abbreviated))).font(.caption).foregroundStyle(.secondary)
+                        if book != nil {
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
                     }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(e.title).lineLimit(2)
-                        Text(e.author.isEmpty ? "Unknown author" : e.author).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    Spacer()
-                    Text(e.date.formatted(.dateTime.day().month(.abbreviated))).font(.caption).foregroundStyle(.secondary)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .swipeActions(edge: .trailing) {
+                    // Only removes the entry from this year's list; the book keeps its status.
+                    Button(role: .destructive) {
+                        context.delete(e)
+                        try? context.save()
+                    } label: { Label("Delete", systemImage: "trash") }
                 }
             }
         }
         .navigationTitle(String(year))
+        .sheet(item: $infoBook) { BookInfoView(book: $0) }
     }
 }

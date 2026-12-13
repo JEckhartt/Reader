@@ -105,6 +105,7 @@ struct RootView: View {
             }
             if changed { try? context.save() }
             FinishedLog.seedIfNeeded(context: context)
+            WantToRead.pruneOwned(context: context)
             await PageEstimator.fillMissing(context: context)
         }
         .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)

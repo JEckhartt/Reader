@@ -63,6 +63,7 @@ struct LibraryView: View {
     private var filtered: [Book] {
         switch filter {
         case .all: return books
+        case .status(.unread): return books.filter { $0.status == .unread && !$0.isDNF }
         case .status(let s): return books.filter { $0.status == s }
         case .collection(let id): return books.filter { $0.collections.contains { $0.id == id } }
         }

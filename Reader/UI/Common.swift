@@ -97,7 +97,9 @@ struct BookProgressLine: View {
     let book: Book
     var body: some View {
         HStack(spacing: 6) {
-            if book.status == .finished {
+            if book.isDNF {
+                Label("DNF", systemImage: "xmark.circle.fill").labelStyle(.titleAndIcon)
+            } else if book.status == .finished {
                 Label("Finished", systemImage: "checkmark.circle.fill").labelStyle(.titleAndIcon)
             } else if book.progress <= 0.001 {
                 Text("New").fontWeight(.semibold).foregroundStyle(Color.accentColor)

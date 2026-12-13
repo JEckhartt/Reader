@@ -64,12 +64,84 @@ final class WantToRead {
     @MainActor
     static func removeMatches(of book: Book, context: ModelContext) {
         let list = (try? context.fetch(FetchDescriptor<WantToRead>())) ?? []
-        let t = GoodreadsImport.normalize(book.title)
-        let authors = Set(([book.author] + book.authorList).map(GoodreadsImport.normalize))
-        for w in list {
-            let sameISBN = !w.isbn.isEmpty && w.isbn == book.isbn
-            let sameTitle = GoodreadsImport.normalize(w.title) == t && authors.contains(GoodreadsImport.normalize(w.author))
-            if sameISBN || sameTitle { w.deleteCover(); context.delete(w) }
+        for w in list where BookMatch.same(book, title: w.title, author: w.author, isbns: [w.isbn]) {
+            w.deleteCover(); context.delete(w)
+        }
+    }
+
+    /// Removes every entry for a book that's already in the library.
+    @MainActor
+    static func pruneOwned(context: ModelContext) {
+        let list = (try? context.fetch(FetchDescriptor<WantToRead>())) ?? []
+        guard !list.isEmpty else { return }
+        let index = BookMatch.Index((try? context.fetch(FetchDescriptor<Book>())) ?? [])
+        var changed = false
+        for w in list where index.find(title: w.title, author: w.author, isbns: [w.isbn]) != nil {
+            w.deleteCover(); context.delete(w); changed = true
+        }
+        if changed { try? context.save() }
+    }
+}
+
+/// Decides whether a Goodreads title/author/ISBN is a library book. Lenient on purpose:
+/// ignores subtitles, series in brackets, leading "The/A/An", punctuation, "Last, First"
+/// and spacing in initials ("J.R.R." = "J. R. R."), and compares authors by surname.
+enum BookMatch {
+    static func isbn13(_ s: String) -> String {
+        let d = GoodreadsImport.cleanISBN(s).uppercased()
+        if d.count == 13 { return d }
+        guard d.count == 10 else { return "" }
+        let core = "978" + d.prefix(9)
+        let sum = core.enumerated().reduce(0) { $0 + (Int(String($1.element)) ?? 0) * ($1.offset % 2 == 0 ? 1 : 3) }
+        return core + String((10 - sum % 10) % 10)
+    }
+
+    static func titleKeys(_ t: String) -> Set<String> {
+        var out = Set<String>()
+        let (noSeries, _) = GoodreadsImport.splitSeries(t)
+        for v in [t, noSeries, String(noSeries.split(separator: ":").first ?? ""), String(noSeries.split(separator: " - ").first ?? "")] {
+            var n = GoodreadsImport.normalize(v)
+            for a in ["the ", "a ", "an "] where n.hasPrefix(a) { n.removeFirst(a.count) }
+            n = n.replacingOccurrences(of: " ", with: "")
+            if n.count >= 2 { out.insert(n) }
+        }
+        return out
+    }
+
+    /// Surname, lowercased: "Hobb, Robin" and "Robin Hobb" both give "hobb".
+    static func surname(_ a: String) -> String {
+        let s = a.trimmed
+        if let comma = s.firstIndex(of: ",") { return GoodreadsImport.normalize(String(s[..<comma])).replacingOccurrences(of: " ", with: "") }
+        return GoodreadsImport.normalize(s).split(separator: " ").last.map(String.init) ?? ""
+    }
+
+    static func same(_ book: Book, title: String, author: String, isbns: [String]) -> Bool {
+        Index([book]).find(title: title, author: author, isbns: isbns) != nil
+    }
+
+    struct Index {
+        private var byISBN: [String: Book] = [:]
+        private var byTitle: [String: [Book]] = [:]
+        private var surnames: [UUID: Set<String>] = [:]
+
+        init(_ books: [Book]) {
+            for b in books {
+                let i = BookMatch.isbn13(b.isbn)
+                if !i.isEmpty { byISBN[i] = b }
+                for k in BookMatch.titleKeys(b.title) { byTitle[k, default: []].append(b) }
+                surnames[b.id] = Set(([b.author] + b.authorList).flatMap { $0.components(separatedBy: " & ") }.map(BookMatch.surname).filter { !$0.isEmpty })
+            }
+        }
+
+        func find(title: String, author: String, isbns: [String]) -> Book? {
+            for s in isbns { let i = BookMatch.isbn13(s); if !i.isEmpty, let b = byISBN[i] { return b } }
+            let last = BookMatch.surname(author)
+            for k in BookMatch.titleKeys(title) {
+                for b in byTitle[k] ?? [] where last.isEmpty || (surnames[b.id] ?? []).isEmpty || surnames[b.id]!.contains(last) {
+                    return b
+                }
+            }
+            return nil
         }
     }
 }
@@ -143,7 +215,7 @@ enum GoodreadsImport {
         for e in (try? context.fetch(FetchDescriptor<FinishedEntry>())) ?? [] { context.delete(e) }
         for e in (try? context.fetch(FetchDescriptor<WantToRead>())) ?? [] { e.deleteCover(); context.delete(e) }
 
-        let library = (try? context.fetch(FetchDescriptor<Book>())) ?? []
+        let library = BookMatch.Index((try? context.fetch(FetchDescriptor<Book>())) ?? [])
         var r = Result()
         for row in rows.dropFirst() {
             func v(_ i: Int?) -> String { guard let i, i < row.count else { return "" }; return row[i].trimmed }
@@ -157,7 +229,7 @@ enum GoodreadsImport {
                 r.imported += 1
             case "to-read":
                 let isbns = [cleanISBN(v(iIsbn13)), cleanISBN(v(iIsbn))].filter { !$0.isEmpty }
-                guard match(title: title, author: author, isbns: isbns, in: library) == nil else { continue }
+                guard library.find(title: title, author: author, isbns: isbns) == nil else { continue }
                 let (clean, series) = splitSeries(title)
                 let w = WantToRead(title: clean, author: author)
                 w.series = series
@@ -170,7 +242,7 @@ enum GoodreadsImport {
                 r.wantToRead += 1
             case "did-not-finish":
                 let isbns = [cleanISBN(v(iIsbn)), cleanISBN(v(iIsbn13))].filter { !$0.isEmpty }
-                if let b = match(title: title, author: author, isbns: isbns, in: library) {
+                if let b = library.find(title: title, author: author, isbns: isbns) {
                     if !b.tags.contains(FinishedLog.dnfTag) { b.tags.append(FinishedLog.dnfTag) }
                     r.dnfTagged.append(b.title)
                 } else {
@@ -182,12 +254,6 @@ enum GoodreadsImport {
         }
         try? context.save()
         return r
-    }
-
-    static func match(title: String, author: String, isbns: [String], in books: [Book]) -> Book? {
-        if let b = books.first(where: { !$0.isbn.isEmpty && isbns.contains($0.isbn) }) { return b }
-        let t = normalize(title), a = normalize(author)
-        return books.first { normalize($0.title) == t && ($0.authorList.contains { normalize($0) == a } || normalize($0.author) == a) }
     }
 
     /// "Crystal Singer (Crystal Singer, #1)" → ("Crystal Singer", "Crystal Singer #1").

@@ -140,6 +140,9 @@ final class Book {
         }
     }
 
+    /// Tagged "Did not finish" (from Goodreads).
+    var isDNF: Bool { tags.contains(FinishedLog.dnfTag) }
+
     /// Individual authors: from the OPF when known, else the author field.
     var authorList: [String] {
         let m = extraMetadata.authors
