@@ -34,6 +34,7 @@ struct LibraryView: View {
     @State private var collectionsBook: Book?
     @State private var deleteBook: Book?
     @State private var manageCollections = false
+    @State private var selection: Set<UUID>?
 
     private var sort: LibrarySort { LibrarySort(rawValue: sortRaw) ?? .recent }
 
@@ -70,9 +71,9 @@ struct LibraryView: View {
                         } else if grid {
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 100, maximum: 150), spacing: 18, alignment: .top)], spacing: 24) {
                                 ForEach(visible) { book in
-                                    Button { app.open(book) } label: { BookGridItem(book: book) }
+                                    Button { tap(book) } label: { BookGridItem(book: book).selectionBadge(selection, book.id) }
                                         .buttonStyle(.plain)
-                                        .contextMenu { menu(book) }
+                                        .contextMenu { if selection == nil { menu(book) } }
                                 }
                             }
                             .padding(.horizontal)
@@ -80,9 +81,9 @@ struct LibraryView: View {
                         } else {
                             LazyVStack(spacing: 0) {
                                 ForEach(visible) { book in
-                                    Button { app.open(book) } label: { BookListRow(book: book).frame(maxWidth: .infinity, alignment: .leading) }
+                                    Button { tap(book) } label: { BookListRow(book: book).selectionBadge(selection, book.id).frame(maxWidth: .infinity, alignment: .leading) }
                                         .buttonStyle(.plain)
-                                        .contextMenu { menu(book) }
+                                        .contextMenu { if selection == nil { menu(book) } }
                                     Divider().padding(.leading, 76)
                                 }
                             }
@@ -94,8 +95,8 @@ struct LibraryView: View {
             }
             .navigationTitle(title)
             .toolbar {
-                MainToolbar()
-                ToolbarItem(placement: .topBarTrailing) {
+                MainToolbar(selection: $selection, books: visible)
+                if selection == nil { ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Picker("Sort", selection: $sortRaw) {
                             ForEach(LibrarySort.allCases) { Text($0.label).tag($0.rawValue) }
@@ -106,7 +107,7 @@ struct LibraryView: View {
                         }
                         Button { manageCollections = true } label: { Label("Edit Collections", systemImage: "rectangle.stack") }
                     } label: { Image(systemName: "ellipsis.circle") }
-                }
+                } }
             }
             .sheet(item: $infoBook) { BookInfoView(book: $0) }
             .sheet(item: $collectionsBook) { CollectionPicker(book: $0) }
@@ -126,7 +127,13 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private func menu(_ book: Book) -> some View {
-        BookMenu(book: book, infoBook: $infoBook, collectionsBook: $collectionsBook, deleteBook: $deleteBook)
+        BookMenu(book: book, infoBook: $infoBook, collectionsBook: $collectionsBook, deleteBook: $deleteBook) {
+            selection = [book.id]
+        }
+    }
+
+    private func tap(_ book: Book) {
+        if !selection.toggle(book.id) { app.open(book) }
     }
 
     private var filterBar: some View {

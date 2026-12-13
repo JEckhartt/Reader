@@ -139,6 +139,7 @@ struct BookMenu: View {
     @Binding var infoBook: Book?
     @Binding var collectionsBook: Book?
     @Binding var deleteBook: Book?
+    var onSelect: (() -> Void)? = nil
     @EnvironmentObject private var app: AppState
 
     var body: some View {
@@ -152,7 +153,50 @@ struct BookMenu: View {
             }
         } label: { Label("Mark as…", systemImage: "flag") }
         Button { collectionsBook = book } label: { Label("Add to Collection", systemImage: "rectangle.stack.badge.plus") }
+        if let onSelect {
+            Button { onSelect() } label: { Label("Select", systemImage: "checkmark.circle") }
+        }
         Divider()
         Button(role: .destructive) { deleteBook = book } label: { Label("Remove", systemImage: "trash") }
+    }
+}
+
+/// Checkmark shown on a book while the screen is in selection mode.
+struct SelectionBadge: ViewModifier {
+    let selection: Set<UUID>?
+    let id: UUID
+
+    func body(content: Content) -> some View {
+        if let selection {
+            let on = selection.contains(id)
+            content
+                .opacity(on ? 1 : 0.55)
+                .overlay(alignment: .topTrailing) {
+                    Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                        .font(.title2)
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(on ? Color.white : Color.white, on ? Color.accentColor : Color.black.opacity(0.35))
+                        .shadow(radius: 2)
+                        .padding(6)
+                }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    func selectionBadge(_ selection: Set<UUID>?, _ id: UUID) -> some View {
+        modifier(SelectionBadge(selection: selection, id: id))
+    }
+}
+
+extension Optional where Wrapped == Set<UUID> {
+    /// Toggles a book in selection mode. Returns false when not selecting.
+    mutating func toggle(_ id: UUID) -> Bool {
+        guard var set = self else { return false }
+        if set.contains(id) { set.remove(id) } else { set.insert(id) }
+        self = set
+        return true
     }
 }

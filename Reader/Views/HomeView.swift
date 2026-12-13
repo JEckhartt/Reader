@@ -8,6 +8,7 @@ struct HomeView: View {
     @State private var infoBook: Book?
     @State private var collectionsBook: Book?
     @State private var deleteBook: Book?
+    @State private var selection: Set<UUID>?
 
     private var current: Book? {
         books.filter { $0.status == .reading && $0.lastOpened != nil }
@@ -27,8 +28,9 @@ struct HomeView: View {
                         EmptyLibrary()
                     } else {
                         if let book = current {
-                            ContinueCard(book: book)
-                                .contextMenu { menu(book) }
+                            ContinueCard(book: book) { tap(book) }
+                                .selectionBadge(selection, book.id)
+                                .contextMenu { if selection == nil { menu(book) } }
                         }
                         shelf("Reading", reading)
                         shelf("Recently Added", Array(books.prefix(12)))
@@ -38,7 +40,7 @@ struct HomeView: View {
                 .padding(.vertical, 12)
             }
             .navigationTitle("Home")
-            .toolbar { MainToolbar() }
+            .toolbar { MainToolbar(selection: $selection, books: books) }
             .sheet(item: $infoBook) { BookInfoView(book: $0) }
             .sheet(item: $collectionsBook) { CollectionPicker(book: $0) }
             .confirmationDialog("Remove this book?", isPresented: Binding(get: { deleteBook != nil }, set: { if !$0 { deleteBook = nil } }), titleVisibility: .visible) {
@@ -48,7 +50,13 @@ struct HomeView: View {
     }
 
     @ViewBuilder private func menu(_ book: Book) -> some View {
-        BookMenu(book: book, infoBook: $infoBook, collectionsBook: $collectionsBook, deleteBook: $deleteBook)
+        BookMenu(book: book, infoBook: $infoBook, collectionsBook: $collectionsBook, deleteBook: $deleteBook) {
+            selection = [book.id]
+        }
+    }
+
+    private func tap(_ book: Book) {
+        if !selection.toggle(book.id) { app.open(book) }
     }
 
     @ViewBuilder private func shelf(_ title: String, _ items: [Book]) -> some View {
@@ -58,9 +66,9 @@ struct HomeView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 16) {
                         ForEach(items) { book in
-                            Button { app.open(book) } label: { BookGridItem(book: book).frame(width: 112) }
+                            Button { tap(book) } label: { BookGridItem(book: book).selectionBadge(selection, book.id).frame(width: 112) }
                                 .buttonStyle(.plain)
-                                .contextMenu { menu(book) }
+                                .contextMenu { if selection == nil { menu(book) } }
                         }
                     }
                     .padding(.horizontal)
@@ -72,10 +80,10 @@ struct HomeView: View {
 
 struct ContinueCard: View {
     let book: Book
-    @EnvironmentObject private var app: AppState
+    let action: () -> Void
 
     var body: some View {
-        Button { app.open(book) } label: {
+        Button(action: action) {
             HStack(alignment: .bottom, spacing: 18) {
                 BookCover(book: book).frame(width: 110)
                 VStack(alignment: .leading, spacing: 6) {
@@ -115,13 +123,57 @@ struct EmptyLibrary: View {
 }
 
 struct MainToolbar: ToolbarContent {
+    /// nil when not selecting.
+    @Binding var selection: Set<UUID>?
+    /// The books "Select All" applies to.
+    let books: [Book]
     @EnvironmentObject private var app: AppState
+
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             Button { app.showSettings = true } label: { Image(systemName: "gearshape") }
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            Menu { AddBooksMenuItems() } label: { Image(systemName: "plus") }
+        if let current = selection {
+            ToolbarItem(placement: .topBarLeading) {
+                let all = !books.isEmpty && books.allSatisfy { current.contains($0.id) }
+                Button(all ? "Deselect All" : "Select All") {
+                    selection = all ? [] : Set(books.map(\.id))
+                }
+            }
+            ToolbarItem(placement: .topBarLeading) {
+                DeleteSelectedButton(selection: $selection)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Done") { selection = nil }.fontWeight(.semibold)
+            }
+        } else {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu { AddBooksMenuItems() } label: { Image(systemName: "plus") }
+            }
         }
+    }
+}
+
+private struct DeleteSelectedButton: View {
+    @Binding var selection: Set<UUID>?
+    @Environment(\.modelContext) private var context
+    @Query private var allBooks: [Book]
+    @State private var confirm = false
+
+    private var count: Int { selection?.count ?? 0 }
+
+    var body: some View {
+        Button("Delete", role: .destructive) { confirm = true }
+            .tint(.red)
+            .disabled(count == 0)
+            .confirmationDialog(count == 1 ? "Remove 1 book?" : "Remove \(count) books?", isPresented: $confirm, titleVisibility: .visible) {
+                Button("Remove", role: .destructive) {
+                    let ids = selection ?? []
+                    for book in allBooks where ids.contains(book.id) {
+                        LibraryActions.delete(book, context: context)
+                    }
+                    selection = nil
+                }
+            } message: { Text("The books and their highlights are deleted from this device.") }
     }
 }
