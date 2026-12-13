@@ -19,6 +19,7 @@ struct BookInfoView: View {
         if let r = meta.rating { add("Rating", OPFMetadata.stars(r)) }
         add("Published", meta.published?.formatted(date: .abbreviated, time: .omitted))
         add("Publisher", book.publisher)
+        if book.estimatedPages > 0 { add("Pages", "~\(book.estimatedPages) (estimated)") }
         add("File", book.sourceFileName.isEmpty ? book.format.label : book.sourceFileName)
         add("Size", ByteCountFormatter.string(fromByteCount: book.fileSize, countStyle: .file))
         add("Added", book.dateAdded.formatted(date: .abbreviated, time: .omitted))
@@ -163,6 +164,10 @@ struct BookInfoView: View {
             Divider().frame(height: 30)
             fact("LANGUAGE", book.language.isEmpty ? "—" : OPFMetadata.languageName(book.language))
             Divider().frame(height: 30)
+            if book.estimatedPages > 0 {
+                fact("PAGES", "~\(book.estimatedPages)")
+                Divider().frame(height: 30)
+            }
             fact("STATUS", book.status.label)
             Divider().frame(height: 30)
             fact("HIGHLIGHTS", "\(book.highlights.count)")

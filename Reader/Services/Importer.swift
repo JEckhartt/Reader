@@ -67,6 +67,7 @@ final class BookImporter: ObservableObject {
             }
         }
         report(added: added, failures: failures)
+        await PageEstimator.fillMissing(context: context)
         return added.count
     }
 
@@ -294,6 +295,8 @@ final class BookImporter: ObservableObject {
             }
         }
         try? context.save()
+        progressText = "Counting pages…"
+        await PageEstimator.fillMissing(context: context)
         if rescan && added == 0 && rep.failed.isEmpty && rep.already.isEmpty {
             show("No new books in “\(displayName)”.")
             return

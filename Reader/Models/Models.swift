@@ -95,6 +95,8 @@ final class Book {
     /// Where the reader was last: chapter title (or "Page 12 of 300") and minutes left in it (-1 unknown).
     var currentChapterTitle: String = ""
     var chapterMinutesLeft: Int = -1
+    /// Estimated printed pages from the text (0 = not known; never set for PDFs).
+    var estimatedPages: Int = 0
     /// Total time spent reading, in seconds.
     var readingSeconds: Double = 0
 
