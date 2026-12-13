@@ -17,7 +17,7 @@ final class DocumentPicker: NSObject, UIDocumentPickerDelegate {
     }
 
     func present(completion: @escaping ([URL]) -> Void) {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: Self.bookTypes, asCopy: true)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: Self.bookTypes, asCopy: false)
         picker.allowsMultipleSelection = true
         picker.shouldShowFileExtensions = true
         picker.delegate = self

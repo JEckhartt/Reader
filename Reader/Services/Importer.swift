@@ -56,10 +56,13 @@ enum RemoteSource {
 final class BookImporter: ObservableObject {
     @Published var busy = false
     @Published var toast: String?
+    /// Last import outcome, shown inside the Add Books sheet.
+    @Published var lastResult: String?
     private var toastTask: Task<Void, Never>?
 
     func show(_ message: String) {
         toast = message
+        lastResult = message
         toastTask?.cancel()
         toastTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 3_200_000_000)
@@ -85,13 +88,15 @@ final class BookImporter: ObservableObject {
 
     func importFiles(_ urls: [URL], context: ModelContext, deleteSources: Bool = false) {
         guard !urls.isEmpty else { return }
+        busy = true
+        progressText = urls.count == 1 ? "Importing “\(urls[0].lastPathComponent)”…" : "Importing \(urls.count) books…"
         Task { await runImport(urls, context: context, deleteSources: deleteSources) }
     }
 
     @discardableResult
     func runImport(_ urls: [URL], context: ModelContext, deleteSources: Bool) async -> Int {
         busy = true
-        defer { busy = false }
+        defer { busy = false; progressText = nil }
         var added: [String] = []
         var failures: [String] = []
         for url in urls {
@@ -118,7 +123,7 @@ final class BookImporter: ObservableObject {
             return false
         }
         busy = true
-        defer { busy = false }
+        defer { busy = false; progressText = nil }
         do {
             let (file, name) = try await RemoteSource.download(url)
             let processed = try await Task.detached(priority: .userInitiated) { () throws -> ProcessedBook in
@@ -140,7 +145,7 @@ final class BookImporter: ObservableObject {
     /// Imports a file that's already downloaded to a private temp folder (deleted afterwards).
     func importDownloaded(_ file: URL, name: String, context: ModelContext) async -> Bool {
         busy = true
-        defer { busy = false }
+        defer { busy = false; progressText = nil }
         do {
             let processed = try await Task.detached(priority: .userInitiated) { () throws -> ProcessedBook in
                 defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
@@ -233,6 +238,8 @@ final class BookImporter: ObservableObject {
     }
 
     func importFolder(_ folder: URL, context: ModelContext) {
+        busy = true
+        progressText = "Scanning “\(folder.lastPathComponent)”…"
         Task { await runFolderImport(folder, context: context) }
     }
 

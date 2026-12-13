@@ -13,6 +13,18 @@ struct ImportView: View {
     var body: some View {
         NavigationStack {
             List {
+                if importer.busy || importer.lastResult != nil {
+                    Section {
+                        if importer.busy {
+                            HStack(spacing: 12) {
+                                ProgressView()
+                                Text(importer.progressText ?? "Importing…").monospacedDigit()
+                            }
+                        } else if let r = importer.lastResult {
+                            Label(r, systemImage: "info.circle")
+                        }
+                    }
+                }
                 Section {
                     Button { showDrive = true } label: {
                         row("Google Drive", drive.isSignedIn ? (drive.accountEmail ?? "Signed in") : "Sign in to browse your Drive", "externaldrive.badge.icloud")
@@ -47,6 +59,7 @@ struct ImportView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
+            .onAppear { importer.lastResult = nil }
             .navigationTitle("Add Books")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
@@ -70,15 +83,13 @@ struct ImportView: View {
     private func pickFiles() {
         DocumentPicker.shared.present { urls in
             guard !urls.isEmpty else { return }
-            importer.importFiles(urls, context: context, deleteSources: true)
-            dismiss()
+            importer.importFiles(urls, context: context)
         }
     }
 
     private func pickFolder() {
         DocumentPicker.shared.presentFolder { url in
             importer.importFolder(url, context: context)
-            dismiss()
         }
     }
 
