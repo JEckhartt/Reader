@@ -21,7 +21,7 @@ enum ReadingStatus: String, Codable, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .unread: return "Want to Read"
+        case .unread: return "Unread"
         case .reading: return "Reading"
         case .finished: return "Finished"
         }
@@ -90,6 +90,8 @@ final class Book {
     var sourcePath: String = ""
     /// Name of the file the book was imported from, e.g. "You Are Here.azw3".
     var fileName: String = ""
+    /// Date the book was added to Calibre (from metadata.opf), if known.
+    var calibreAdded: Date?
     /// Total time spent reading, in seconds.
     var readingSeconds: Double = 0
 
@@ -155,8 +157,12 @@ final class Book {
         seriesIndex = Double(m.seriesIndex) ?? 0
         tags = m.tags
         calibreUUID = m.identifiers.first { $0.label == "UUID" }?.value ?? ""
+        calibreAdded = m.calibreAdded
         isbn = (m.identifiers.first { $0.label == "ISBN" }?.value ?? "").filter { $0.isNumber || $0 == "X" || $0 == "x" }
     }
+
+    /// When the book was added: to Calibre if known, else to Reader.
+    var addedDate: Date { calibreAdded ?? dateAdded }
 
     var sourceFileName: String {
         if !fileName.isEmpty { return fileName }

@@ -33,8 +33,8 @@ struct HomeView: View {
                                 .contextMenu { if selection == nil { menu(book) } }
                         }
                         shelf("Reading", reading)
-                        shelf("Recently Added", Array(books.prefix(12)))
-                        shelf("Want to Read", books.filter { $0.status == .unread })
+                        shelf("Recently Added", Array(books.sorted { $0.addedDate > $1.addedDate }.prefix(12)))
+                        shelf("Unread", books.filter { $0.status == .unread })
                     }
                 }
                 .padding(.vertical, 12)

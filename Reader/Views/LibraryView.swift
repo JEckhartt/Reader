@@ -58,19 +58,24 @@ struct LibraryView: View {
     }
 
     /// Authors / series / tags with their book counts.
-    private var groups: [(name: String, count: Int)] {
+    private var groups: [(name: String, count: Int, first: Book?)] {
         var counts: [String: Int] = [:]
+        var firsts: [String: Book] = [:]
         for b in filtered {
             switch browse {
             case .authors: for a in b.authorList { counts[a, default: 0] += 1 }
-            case .series: if !b.series.isEmpty { counts[b.series, default: 0] += 1 }
+            case .series:
+                if !b.series.isEmpty {
+                    counts[b.series, default: 0] += 1
+                    if let f = firsts[b.series], f.seriesIndex <= b.seriesIndex {} else { firsts[b.series] = b }
+                }
             case .tags: for t in b.tags { counts[t, default: 0] += 1 }
             case .books: break
             }
         }
         let q = search.trimmed.lowercased()
         return counts.filter { q.isEmpty || $0.key.lowercased().contains(q) }
-            .map { (name: $0.key, count: $0.value) }
+            .map { (name: $0.key, count: $0.value, first: firsts[$0.key]) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
@@ -80,7 +85,7 @@ struct LibraryView: View {
         if !q.isEmpty { list = list.filter { $0.title.lowercased().contains(q) || $0.author.lowercased().contains(q) } }
         switch sort {
         case .recent: list.sort { ($0.lastOpened ?? $0.dateAdded) > ($1.lastOpened ?? $1.dateAdded) }
-        case .added: list.sort { $0.dateAdded > $1.dateAdded }
+        case .added: list.sort { $0.addedDate > $1.addedDate }
         case .title: list.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         case .author: list.sort { $0.author.localizedStandardCompare($1.author) == .orderedAscending }
         case .series: list.sort(by: LibraryView.seriesOrder)
@@ -206,7 +211,10 @@ struct LibraryView: View {
                     NavigationLink {
                         BookGroupView(kind: browse, name: g.name)
                     } label: {
-                        HStack {
+                        HStack(spacing: 14) {
+                            if browse == .series && grid, let first = g.first {
+                                BookCover(book: first).frame(width: 46)
+                            }
                             Text(g.name).foregroundStyle(.primary).multilineTextAlignment(.leading)
                             Spacer()
                             Text("\(g.count)").foregroundStyle(.secondary)

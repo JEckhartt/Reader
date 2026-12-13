@@ -109,8 +109,10 @@ struct BookListRow: View {
                 Text(book.displayAuthor).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 BookProgressLine(book: book).padding(.top, 2)
             }
+            Spacer(minLength: 0)
         }
         .padding(.vertical, 4)
+        .contentShape(Rectangle())
     }
 }
 

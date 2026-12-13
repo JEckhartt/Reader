@@ -98,7 +98,7 @@ struct RootView: View {
             // Books imported before series/tags/IDs had their own columns.
             let books = (try? context.fetch(FetchDescriptor<Book>())) ?? []
             var changed = false
-            for b in books where !b.metadataJSON.isEmpty && b.series.isEmpty && b.tags.isEmpty && b.calibreUUID.isEmpty {
+            for b in books where !b.metadataJSON.isEmpty && ((b.series.isEmpty && b.tags.isEmpty && b.calibreUUID.isEmpty) || b.calibreAdded == nil) {
                 b.syncMetadataColumns()
                 changed = true
             }
