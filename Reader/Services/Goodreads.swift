@@ -104,15 +104,10 @@ enum BookMatch {
         return n.replacingOccurrences(of: " ", with: "")
     }
 
-    /// Full author name, lowercased, no punctuation or spaces; "Hobb, Robin" → "robinhobb".
+    /// Full author name, in any order: its letters, lowercased and sorted. "Cixin Liu",
+    /// "Liu Cixin" and "Liu, Cixin" are the same; so are "J.R.R. Tolkien" and "J. R. R. Tolkien".
     static func authorKey(_ a: String) -> String {
-        var s = a.trimmed
-        if let comma = s.firstIndex(of: ",") {
-            let first = String(s[s.index(after: comma)...]).trimmed
-            let last = String(s[..<comma]).trimmed
-            s = first + " " + last
-        }
-        return GoodreadsImport.normalize(s).replacingOccurrences(of: " ", with: "")
+        String(GoodreadsImport.normalize(a).filter { $0 != " " }.sorted())
     }
 
     /// Matches on title and author only: the same title (without Goodreads' series in
@@ -130,10 +125,12 @@ enum BookMatch {
         }
 
         /// Every library copy of the book (it can be there in more than one format).
-        func findAll(title: String, author: String) -> [Book] {
-            let a = BookMatch.authorKey(author)
-            guard !a.isEmpty else { return [] }
-            return (byTitle[BookMatch.fullKey(title)] ?? []).filter { authors[$0.id]?.contains(a) == true }
+        /// `author` may list several names, separated by commas (Goodreads "Additional Authors").
+        func findAll(title: String, author: String, others: String = "") -> [Book] {
+            let names = [author] + others.components(separatedBy: ",")
+            let keys = Set(names.map(BookMatch.authorKey).filter { !$0.isEmpty })
+            guard !keys.isEmpty else { return [] }
+            return (byTitle[BookMatch.fullKey(title)] ?? []).filter { !(authors[$0.id] ?? []).isDisjoint(with: keys) }
         }
 
         func find(title: String, author: String, isbns: [String] = []) -> Book? {
@@ -205,7 +202,7 @@ enum GoodreadsImport {
         func col(_ name: String) -> Int? { header.firstIndex(of: name) }
         guard let iTitle = col("Title"), let iShelf = col("Exclusive Shelf") else { throw ReaderError("This isn't a Goodreads library export.") }
         let iAuthor = col("Author"), iRead = col("Date Read"), iIsbn = col("ISBN"), iIsbn13 = col("ISBN13")
-        let iPages = col("Number of Pages")
+        let iPages = col("Number of Pages"), iOthers = col("Additional Authors")
 
         let books = (try? context.fetch(FetchDescriptor<Book>())) ?? []
         let byID = Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -239,7 +236,7 @@ enum GoodreadsImport {
                 e.pages = Int(v(iPages)) ?? 0
                 // A library book you've read (same title and author): finished on the
                 // Goodreads date, whatever its status was. Read more than once: the latest date.
-                let matches = library.findAll(title: title, author: author)
+                let matches = library.findAll(title: title, author: author, others: v(iOthers))
                 e.bookID = matches.first?.id
                 for b in matches {
                     b.status = .finished
@@ -248,7 +245,7 @@ enum GoodreadsImport {
                 context.insert(e)
                 r.imported += 1
             case "did-not-finish":
-                let matches = library.findAll(title: title, author: author)
+                let matches = library.findAll(title: title, author: author, others: v(iOthers))
                 for b in matches where !b.tags.contains(FinishedLog.dnfTag) {
                     b.tags.append(FinishedLog.dnfTag)
                     r.dnfTagged.append(b.title)
