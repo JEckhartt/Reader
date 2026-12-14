@@ -1,20 +1,96 @@
 import SwiftData
 import SwiftUI
+import UIKit
 
 @main
 struct ReaderApp: App {
     @StateObject private var app = AppState()
     @StateObject private var settings = ReaderSettings.shared
     @StateObject private var importer = BookImporter()
+    @StateObject private var store = LibraryStore()
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environmentObject(app)
-                .environmentObject(settings)
-                .environmentObject(importer)
+            if let container = store.container {
+                RootView()
+                    .environmentObject(app)
+                    .environmentObject(settings)
+                    .environmentObject(importer)
+                    .modelContainer(container)
+            } else {
+                StoreErrorView(store: store)
+            }
         }
-        .modelContainer(for: [Book.self, Annotation.self, BookCollection.self, ReadingDay.self, FinishedEntry.self, WantToRead.self])
+    }
+}
+
+/// Opens the library database. If it can't be opened, the app shows the error instead of
+/// starting with an empty library (which is what SwiftUI's .modelContainer(for:) does),
+/// and a copy of the database is put in Files › On My iPhone › Reader › Database Backup.
+@MainActor
+final class LibraryStore: ObservableObject {
+    @Published var container: ModelContainer?
+    @Published var error: String?
+
+    static let schema = Schema([Book.self, Annotation.self, BookCollection.self, ReadingDay.self, FinishedEntry.self, WantToRead.self])
+
+    static var storeURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("default.store")
+    }
+
+    init() { load() }
+
+    func load() {
+        do {
+            container = try ModelContainer(for: Self.schema, configurations: ModelConfiguration(schema: Self.schema, url: Self.storeURL))
+            error = nil
+        } catch {
+            self.error = String(describing: error)
+            container = nil
+            Self.backUp()
+        }
+    }
+
+    /// Copies the database files to Documents/Database Backup (visible in the Files app).
+    /// Never overwrites an earlier backup.
+    static func backUp() {
+        let fm = FileManager.default
+        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let dir = docs.appendingPathComponent("Database Backup", isDirectory: true).appendingPathComponent(stamp, isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        for suffix in ["", "-wal", "-shm"] {
+            let src = URL(fileURLWithPath: storeURL.path + suffix)
+            guard fm.fileExists(atPath: src.path) else { continue }
+            try? fm.copyItem(at: src, to: dir.appendingPathComponent(src.lastPathComponent))
+        }
+    }
+}
+
+struct StoreErrorView: View {
+    @ObservedObject var store: LibraryStore
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Image(systemName: "exclamationmark.triangle.fill").font(.largeTitle).foregroundStyle(Color.accentColor)
+                Text("Your library couldn't be opened").font(.title2.bold())
+                Text("Nothing has been deleted. Your books and the library database are still on this iPhone, and a copy of the database was saved in Files › On My iPhone › Reader › Database Backup. Don't import or rescan anything until this is fixed.")
+                    .foregroundStyle(.secondary)
+                Text(store.error ?? "")
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+                HStack {
+                    Button("Copy Error") { UIPasteboard.general.string = store.error }
+                        .buttonStyle(.bordered)
+                    Button("Try Again") { store.load() }
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+            .padding(24)
+        }
     }
 }
 
