@@ -11,12 +11,16 @@ enum ReaderJS {
 
   var head = d.head || d.getElementsByTagName('head')[0];
   if (!head) { head = d.createElement('head'); d.documentElement.insertBefore(head, d.documentElement.firstChild); }
-  var vp = d.createElement('meta');
-  vp.setAttribute('name', 'viewport');
-  vp.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no');
-  head.appendChild(vp);
-  var userStyle = d.createElement('style');
-  var pageStyle = d.createElement('style');
+  // The early script (below) already put these in before the first paint; reuse them.
+  if (!d.getElementById('__readerVP')) {
+    var vp = d.createElement('meta');
+    vp.id = '__readerVP';
+    vp.setAttribute('name', 'viewport');
+    vp.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no');
+    head.appendChild(vp);
+  }
+  var userStyle = d.getElementById('__readerUser') || d.createElement('style');
+  var pageStyle = d.getElementById('__readerPage') || d.createElement('style');
   head.appendChild(userStyle);
   head.appendChild(pageStyle);
 
@@ -30,25 +34,7 @@ enum ReaderJS {
   function clampPage(p) { return Math.max(0, Math.min(pages - 1, p)); }
   function se() { return d.scrollingElement || d.documentElement; }
 
-  function pageCSS() {
-    var w = W(), h = H(), m = cfg.margin;
-    if (cfg.paginated) {
-      return 'html{overflow:hidden !important;height:' + h + 'px !important;width:' + w + 'px !important;margin:0 !important;padding:0 !important;}' +
-        'body{margin:0 !important;box-sizing:border-box !important;width:' + w + 'px !important;max-width:none !important;min-width:0 !important;' +
-        'height:' + h + 'px !important;min-height:0 !important;max-height:none !important;' +
-        'padding:' + cfg.top + 'px ' + m + 'px ' + cfg.bottom + 'px ' + m + 'px !important;' +
-        '-webkit-column-width:' + (w - 2 * m) + 'px !important;column-width:' + (w - 2 * m) + 'px !important;' +
-        '-webkit-column-gap:' + (2 * m) + 'px !important;column-gap:' + (2 * m) + 'px !important;column-fill:auto !important;' +
-        'overflow:visible !important;position:relative !important;}' +
-        'img,svg,video,figure{max-height:' + (h - cfg.top - cfg.bottom - 4) + 'px !important;max-width:100% !important;object-fit:contain;' +
-        '-webkit-column-break-inside:avoid;break-inside:avoid;}';
-    }
-    return 'html{overflow-x:hidden !important;margin:0 !important;padding:0 !important;height:auto !important;}' +
-      'body{margin:0 !important;box-sizing:border-box !important;max-width:none !important;width:auto !important;height:auto !important;' +
-      'padding:' + cfg.top + 'px ' + m + 'px ' + (cfg.bottom + 40) + 'px ' + m + 'px !important;transform:none !important;}' +
-      'img,svg,video{max-width:100% !important;height:auto;}';
-  }
-
+\#(pageCSSFunction)
   function reset() { var b = body(); b.style.transition = 'none'; b.style.transform = 'none'; void b.offsetWidth; }
 
   function show(animated) {
@@ -362,4 +348,57 @@ enum ReaderJS {
   }, true);
 })();
 """#
+
+    /// Shared by both scripts; reads `cfg` from the enclosing function.
+    static let pageCSSFunction = #"""
+  function pageCSS() {
+    var w = W(), h = H(), m = cfg.margin;
+    if (cfg.paginated) {
+      return 'html{overflow:hidden !important;height:' + h + 'px !important;width:' + w + 'px !important;margin:0 !important;padding:0 !important;}' +
+        'body{margin:0 !important;box-sizing:border-box !important;width:' + w + 'px !important;max-width:none !important;min-width:0 !important;' +
+        'height:' + h + 'px !important;min-height:0 !important;max-height:none !important;' +
+        'padding:' + cfg.top + 'px ' + m + 'px ' + cfg.bottom + 'px ' + m + 'px !important;' +
+        '-webkit-column-width:' + (w - 2 * m) + 'px !important;column-width:' + (w - 2 * m) + 'px !important;' +
+        '-webkit-column-gap:' + (2 * m) + 'px !important;column-gap:' + (2 * m) + 'px !important;column-fill:auto !important;' +
+        'overflow:visible !important;position:relative !important;}' +
+        'img,svg,video,figure{max-height:' + (h - cfg.top - cfg.bottom - 4) + 'px !important;max-width:100% !important;object-fit:contain;' +
+        '-webkit-column-break-inside:avoid;break-inside:avoid;}';
+    }
+    return 'html{overflow-x:hidden !important;margin:0 !important;padding:0 !important;height:auto !important;}' +
+      'body{margin:0 !important;box-sizing:border-box !important;max-width:none !important;width:auto !important;height:auto !important;' +
+      'padding:' + cfg.top + 'px ' + m + 'px ' + (cfg.bottom + 40) + 'px ' + m + 'px !important;transform:none !important;}' +
+      'img,svg,video{max-width:100% !important;height:auto;}';
+  }
+"""#
+
+    /// Runs before the chapter is parsed: puts the viewport and Reader's styles in place
+    /// (kept last in <head>, so they win over the book's own CSS) before anything is drawn.
+    static func early(css: String, cfg: String) -> String {
+        #"""
+(function () {
+  var d = document, cfg = \#(cfg);
+  function W() { return window.innerWidth; }
+  function H() { return window.innerHeight; }
+  \#(pageCSSFunction)
+  var vp = d.createElement('meta');
+  vp.id = '__readerVP';
+  vp.setAttribute('name', 'viewport');
+  vp.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no');
+  var u = d.createElement('style'); u.id = '__readerUser'; u.textContent = \#(css);
+  var p = d.createElement('style'); p.id = '__readerPage';
+  function place() {
+    var t = d.head || d.documentElement;
+    if (!t) { return; }
+    if (vp.parentNode !== t) { t.insertBefore(vp, t.firstChild); }
+    if (t.lastChild !== p || p.previousSibling !== u) { t.appendChild(u); t.appendChild(p); }
+    var c = pageCSS();
+    if (p.textContent !== c) { p.textContent = c; }
+  }
+  place();
+  var mo = new MutationObserver(place);
+  mo.observe(d, { childList: true, subtree: true });
+  d.addEventListener('DOMContentLoaded', function () { mo.disconnect(); place(); });
+})();
+"""#
+    }
 }

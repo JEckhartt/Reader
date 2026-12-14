@@ -101,7 +101,6 @@ final class EPUBReaderController: NSObject, ObservableObject, WKNavigationDelega
         super.init()
 
         config.userContentController.add(ScriptHandler(self), name: "reader")
-        config.userContentController.addUserScript(WKUserScript(source: ReaderJS.source, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         wv.navigationDelegate = self
         wv.isOpaque = false
         wv.alpha = 0
@@ -141,6 +140,11 @@ final class EPUBReaderController: NSObject, ObservableObject, WKNavigationDelega
         chapterIndex = chapter
         ready = false
         selection = nil
+        // Reader's styles go in before the chapter's first paint, with the current settings.
+        let ucc = webView.configuration.userContentController
+        ucc.removeAllUserScripts()
+        ucc.addUserScript(WKUserScript(source: ReaderJS.early(css: cssJSON, cfg: cfgJSON), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        ucc.addUserScript(WKUserScript(source: ReaderJS.source, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         webView.loadFileURL(spineURLs[chapter], allowingReadAccessTo: book.folderURL)
     }
 
