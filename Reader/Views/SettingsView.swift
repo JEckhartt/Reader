@@ -9,6 +9,8 @@ struct SettingsView: View {
     @EnvironmentObject private var importer: BookImporter
     @Environment(\.modelContext) private var context
     @State private var confirmReset = false
+    @State private var orphanCount = 0
+    @State private var rebuilding = false
 
     var body: some View {
         NavigationStack {
@@ -26,9 +28,32 @@ struct SettingsView: View {
                     Toggle("Keep screen on while reading", isOn: $settings.prefs.keepAwake)
                     Toggle("Invert PDFs in dark themes", isOn: $settings.prefs.invertPDFInDark)
                 }
-                Section("Storage") {
+                Section {
                     LabeledContent("Books", value: "\(books.count)")
                     LabeledContent("Space used", value: ByteCountFormatter.string(fromByteCount: BookStorage.size(of: BookStorage.booksDirectory), countStyle: .file))
+                    if orphanCount > 0 || rebuilding {
+                        Button {
+                            rebuilding = true
+                            Task {
+                                let n = await LibraryRebuild.run(context: context)
+                                rebuilding = false
+                                orphanCount = LibraryRebuild.orphans(known: Set(books.map(\.folderName))).count
+                                importer.show("\(n) book\(n == 1 ? "" : "s") added back to the library.")
+                            }
+                        } label: {
+                            HStack {
+                                Text(rebuilding ? "Rebuilding…" : "Rebuild Library (\(orphanCount) found)")
+                                if rebuilding { Spacer(); ProgressView() }
+                            }
+                        }
+                        .disabled(rebuilding)
+                    }
+                } header: {
+                    Text("Storage")
+                } footer: {
+                    if orphanCount > 0 {
+                        Text("\(orphanCount) book\(orphanCount == 1 ? " is" : "s are") stored on this iPhone but missing from the library. Rebuild adds them back from what's stored, without importing anything. Reading progress, stats and highlights can't be recovered.")
+                    }
                 }
                 Section {
                     Button("Reset Everything", role: .destructive) { confirmReset = true }
@@ -47,6 +72,7 @@ struct SettingsView: View {
             } message: {
                 Text("This can't be undone.")
             }
+            .task { orphanCount = LibraryRebuild.orphans(known: Set(books.map(\.folderName))).count }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
