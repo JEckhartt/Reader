@@ -86,6 +86,25 @@ enum BookMatch {
         key(GoodreadsImport.splitSeries(t).0)
     }
 
+    /// The number in Goodreads' "(Series, #1)", if any.
+    static func seriesNumber(_ t: String) -> Double? {
+        let series = GoodreadsImport.splitSeries(t).1
+        guard let hash = series.lastIndex(of: "#") else { return nil }
+        return Double(series[series.index(after: hash)...].trimmingCharacters(in: .whitespaces))
+    }
+
+    static func seriesKey(_ series: String, _ number: Double) -> String {
+        key(series) + "#" + String(number)
+    }
+
+    /// "Wayward (Wayward Pines #2)" → the key for series "Wayward Pines", number 2.
+    static func seriesKey(fromGoodreads t: String) -> String? {
+        let series = GoodreadsImport.splitSeries(t).1
+        guard let hash = series.lastIndex(of: "#"), let n = seriesNumber(t) else { return nil }
+        let name = series[..<hash].trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? nil : seriesKey(name, n)
+    }
+
     /// The title before a subtitle ("Dune: Messiah" → "dune"), or nil when there's no subtitle.
     static func shortKey(_ t: String) -> String? {
         let noSeries = GoodreadsImport.splitSeries(t).0
@@ -114,11 +133,15 @@ enum BookMatch {
     /// brackets) and the same full author name.
     struct Index {
         private var byTitle: [String: [Book]] = [:]
+        private var bySeries: [String: [Book]] = [:]
         private var authors: [UUID: Set<String>] = [:]
 
         init(_ books: [Book]) {
             for b in books {
                 byTitle[BookMatch.fullKey(b.title), default: []].append(b)
+                if !b.series.isEmpty, b.seriesIndex > 0 {
+                    bySeries[BookMatch.seriesKey(b.series, b.seriesIndex), default: []].append(b)
+                }
                 authors[b.id] = Set(([b.author] + b.authorList).flatMap { $0.components(separatedBy: " & ") }
                     .map(BookMatch.authorKey).filter { !$0.isEmpty })
             }
@@ -127,10 +150,23 @@ enum BookMatch {
         /// Every library copy of the book (it can be there in more than one format).
         /// `author` may list several names, separated by commas (Goodreads "Additional Authors").
         func findAll(title: String, author: String, others: String = "") -> [Book] {
+            findAll(titleKey: BookMatch.fullKey(title), author: author, others: others)
+        }
+
+        func findAll(titleKey: String, author: String, others: String = "") -> [Book] {
+            byAuthor(byTitle[titleKey] ?? [], author: author, others: others)
+        }
+
+        /// Library books in that series with that number, by the same author.
+        func findAll(seriesKey: String, author: String, others: String = "") -> [Book] {
+            byAuthor(bySeries[seriesKey] ?? [], author: author, others: others)
+        }
+
+        private func byAuthor(_ books: [Book], author: String, others: String) -> [Book] {
             let names = [author] + others.components(separatedBy: ",")
             let keys = Set(names.map(BookMatch.authorKey).filter { !$0.isEmpty })
             guard !keys.isEmpty else { return [] }
-            return (byTitle[BookMatch.fullKey(title)] ?? []).filter { !(authors[$0.id] ?? []).isDisjoint(with: keys) }
+            return books.filter { !(authors[$0.id] ?? []).isDisjoint(with: keys) }
         }
 
         func find(title: String, author: String, isbns: [String] = []) -> Book? {
@@ -224,6 +260,16 @@ enum GoodreadsImport {
         let library = BookMatch.Index(books)
         var r = Result()
         var latestRead: [UUID: Date] = [:]
+        // Read books with no library book of exactly that title, for the subtitle pass below.
+        var unmatched: [(title: String, author: String, others: String, date: Date, entry: FinishedEntry)] = []
+        var exactHits = Set<UUID>()
+        func finish(_ matches: [Book], on d: Date, entry e: FinishedEntry) {
+            if e.bookID == nil { e.bookID = matches.first?.id }
+            for b in matches {
+                b.status = .finished
+                if (latestRead[b.id] ?? .distantPast) < d { latestRead[b.id] = d; b.finishedDate = d }
+            }
+        }
         for row in rows.dropFirst() {
             func v(_ i: Int?) -> String { guard let i, i < row.count else { return "" }; return row[i].trimmed }
             let title = v(iTitle)
@@ -237,10 +283,11 @@ enum GoodreadsImport {
                 // A library book you've read (same title and author): finished on the
                 // Goodreads date, whatever its status was. Read more than once: the latest date.
                 let matches = library.findAll(title: title, author: author, others: v(iOthers))
-                e.bookID = matches.first?.id
-                for b in matches {
-                    b.status = .finished
-                    if (latestRead[b.id] ?? .distantPast) < d { latestRead[b.id] = d; b.finishedDate = d }
+                if matches.isEmpty {
+                    unmatched.append((title, author, v(iOthers), d, e))
+                } else {
+                    finish(matches, on: d, entry: e)
+                    exactHits.formUnion(matches.map(\.id))
                 }
                 context.insert(e)
                 r.imported += 1
@@ -257,6 +304,31 @@ enum GoodreadsImport {
                 break
             }
         }
+        // Subtitles: "Tales from the Gas Station: Volume One" in Goodreads, "Tales From the
+        // Gas Station" in the library. Same author; the series number must agree when both
+        // have one; and only when no other Goodreads title lands on the same book.
+        var candidates: [UUID: [(title: String, date: Date, entry: FinishedEntry)]] = [:]
+        for u in unmatched {
+            guard let short = BookMatch.shortKey(u.title) else { continue }
+            let number = BookMatch.seriesNumber(u.title)
+            for b in library.findAll(titleKey: short, author: u.author, others: u.others) where !exactHits.contains(b.id) {
+                if let n = number, b.seriesIndex > 0, n != b.seriesIndex { continue }
+                candidates[b.id, default: []].append((u.title, u.date, u.entry))
+            }
+        }
+        // Wrong title in Calibre, right series: "Wayward Pines" vs "Wayward (Wayward Pines #2)".
+        for u in unmatched {
+            guard let sk = BookMatch.seriesKey(fromGoodreads: u.title) else { continue }
+            for b in library.findAll(seriesKey: sk, author: u.author, others: u.others) where !exactHits.contains(b.id) {
+                if candidates[b.id]?.contains(where: { $0.entry === u.entry }) == true { continue }
+                candidates[b.id, default: []].append((u.title, u.date, u.entry))
+            }
+        }
+        for (id, list) in candidates {
+            guard let b = byID[id], Set(list.map { BookMatch.fullKey($0.title) }).count == 1 else { continue }
+            for c in list { finish([b], on: c.date, entry: c.entry) }
+        }
+
         for id in finishedByImport where latestRead[id] == nil {
             guard let b = byID[id] else { continue }
             b.status = b.progress > 0.001 ? .reading : .unread
