@@ -54,7 +54,11 @@ final class EPUBReaderController: NSObject, ObservableObject, WKNavigationDelega
     @Published private(set) var chapterIndex = 0
     @Published private(set) var page = 0
     @Published private(set) var pageCount = 1
-    @Published private(set) var ready = false
+    /// The page stays hidden while a chapter loads, so its unstyled first paint
+    /// (the book's own blue headings) never shows.
+    @Published private(set) var ready = false {
+        didSet { webView.alpha = ready ? 1 : 0 }
+    }
     @Published private(set) var pageStart = 0
     @Published private(set) var pageEnd = 0
     @Published var selection: TextSelection?
@@ -100,6 +104,7 @@ final class EPUBReaderController: NSObject, ObservableObject, WKNavigationDelega
         config.userContentController.addUserScript(WKUserScript(source: ReaderJS.source, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         wv.navigationDelegate = self
         wv.isOpaque = false
+        wv.alpha = 0
         wv.backgroundColor = .clear
         wv.scrollView.backgroundColor = .clear
         wv.scrollView.contentInsetAdjustmentBehavior = .never
