@@ -81,16 +81,27 @@ enum BookMatch {
         return core + String((10 - sum % 10) % 10)
     }
 
-    static func titleKeys(_ t: String) -> Set<String> {
-        var out = Set<String>()
-        let (noSeries, _) = GoodreadsImport.splitSeries(t)
-        for v in [t, noSeries, String(noSeries.split(separator: ":").first ?? ""), String(noSeries.split(separator: " - ").first ?? "")] {
-            var n = GoodreadsImport.normalize(v)
-            for a in ["the ", "a ", "an "] where n.hasPrefix(a) { n.removeFirst(a.count) }
-            n = n.replacingOccurrences(of: " ", with: "")
-            if n.count >= 2 { out.insert(n) }
+    /// The whole title, without series in brackets, a leading "The/A/An", punctuation or spaces.
+    static func fullKey(_ t: String) -> String {
+        key(GoodreadsImport.splitSeries(t).0)
+    }
+
+    /// The title before a subtitle ("Dune: Messiah" → "dune"), or nil when there's no subtitle.
+    static func shortKey(_ t: String) -> String? {
+        let noSeries = GoodreadsImport.splitSeries(t).0
+        for sep in [":", " - ", " — "] {
+            if let r = noSeries.range(of: sep) {
+                let k = key(String(noSeries[..<r.lowerBound]))
+                return k.count >= 3 && k != fullKey(t) ? k : nil
+            }
         }
-        return out
+        return nil
+    }
+
+    private static func key(_ s: String) -> String {
+        var n = GoodreadsImport.normalize(s)
+        for a in ["the ", "a ", "an "] where n.hasPrefix(a) { n.removeFirst(a.count) }
+        return n.replacingOccurrences(of: " ", with: "")
     }
 
     /// Surname, lowercased: "Hobb, Robin" and "Robin Hobb" both give "hobb".
@@ -104,16 +115,22 @@ enum BookMatch {
         Index([book]).find(title: title, author: author, isbns: isbns) != nil
     }
 
+    /// Matches in order of certainty: ISBN; the same whole title; then a title against the
+    /// other's title-without-subtitle ("Dune" = "Dune: Book One"). Never subtitle-less
+    /// against subtitle-less, which would make every "Series: X" the same book. Authors must
+    /// share a surname; a less-than-exact title must point at exactly one book.
     struct Index {
         private var byISBN: [String: Book] = [:]
-        private var byTitle: [String: [Book]] = [:]
+        private var byFull: [String: [Book]] = [:]
+        private var byShort: [String: [Book]] = [:]
         private var surnames: [UUID: Set<String>] = [:]
 
         init(_ books: [Book]) {
             for b in books {
                 let i = BookMatch.isbn13(b.isbn)
                 if !i.isEmpty { byISBN[i] = b }
-                for k in BookMatch.titleKeys(b.title) { byTitle[k, default: []].append(b) }
+                byFull[BookMatch.fullKey(b.title), default: []].append(b)
+                if let k = BookMatch.shortKey(b.title) { byShort[k, default: []].append(b) }
                 surnames[b.id] = Set(([b.author] + b.authorList).flatMap { $0.components(separatedBy: " & ") }.map(BookMatch.surname).filter { !$0.isEmpty })
             }
         }
@@ -121,11 +138,23 @@ enum BookMatch {
         func find(title: String, author: String, isbns: [String]) -> Book? {
             for s in isbns { let i = BookMatch.isbn13(s); if !i.isEmpty, let b = byISBN[i] { return b } }
             let last = BookMatch.surname(author)
-            for k in BookMatch.titleKeys(title) {
-                for b in byTitle[k] ?? [] where last.isEmpty || (surnames[b.id] ?? []).isEmpty || surnames[b.id]!.contains(last) {
-                    return b
-                }
+            func sameAuthor(_ b: Book) -> Bool {
+                let s = surnames[b.id] ?? []
+                return last.isEmpty || s.isEmpty || s.contains(last)
             }
+            let full = BookMatch.fullKey(title)
+            // Same whole title. Several (the same book in two formats): any of them.
+            let exact = (byFull[full] ?? []).filter(sameAuthor)
+            if let b = exact.first, !last.isEmpty || exact.count == 1 { return b }
+            guard !last.isEmpty else { return nil }
+            // "Title: Subtitle" here, "Title" in the library.
+            if let short = BookMatch.shortKey(title) {
+                let c = (byFull[short] ?? []).filter(sameAuthor)
+                if Set(c.map(\.title)).count == 1 { return c.first }
+            }
+            // "Title" here, "Title: Subtitle" in the library.
+            let c = (byShort[full] ?? []).filter(sameAuthor)
+            if Set(c.map(\.title)).count == 1 { return c.first }
             return nil
         }
     }
@@ -170,6 +199,8 @@ enum GoodreadsImport {
         var imported = 0
         var noDate = 0
         var dnfTagged: [String] = []
+        /// Books an earlier import wrongly marked finished, put back.
+        var unfinished = 0
         var dnfNotInLibrary = 0
     }
 
@@ -194,10 +225,24 @@ enum GoodreadsImport {
         let iAuthor = col("Author"), iRead = col("Date Read"), iIsbn = col("ISBN"), iIsbn13 = col("ISBN13")
         let iPages = col("Number of Pages")
 
-        // Clear the history, then fill it from the file.
-        for e in (try? context.fetch(FetchDescriptor<FinishedEntry>())) ?? [] { context.delete(e) }
+        let books = (try? context.fetch(FetchDescriptor<Book>())) ?? []
+        let byID = Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let oldEntries = (try? context.fetch(FetchDescriptor<FinishedEntry>())) ?? []
 
-        let library = BookMatch.Index((try? context.fetch(FetchDescriptor<Book>())) ?? [])
+        // Books an earlier import marked finished (linked entry, same date). If this file no
+        // longer matches them, that was a wrong match: they're put back below.
+        var finishedByImport = Set<UUID>()
+        for e in oldEntries where e.source == "goodreads" {
+            if let id = e.bookID, let b = byID[id], b.status == .finished, b.finishedDate == e.date { finishedByImport.insert(id) }
+        }
+
+        // Clear the history and every "Did not finish" tag, then fill them from the file.
+        for e in oldEntries { context.delete(e) }
+        for b in books where b.tags.contains(FinishedLog.dnfTag) {
+            b.tags.removeAll { $0 == FinishedLog.dnfTag }
+        }
+
+        let library = BookMatch.Index(books)
         var r = Result()
         var latestRead: [UUID: Date] = [:]
         for row in rows.dropFirst() {
@@ -226,14 +271,22 @@ enum GoodreadsImport {
             case "did-not-finish":
                 let isbns = [cleanISBN(v(iIsbn)), cleanISBN(v(iIsbn13))].filter { !$0.isEmpty }
                 if let b = library.find(title: title, author: author, isbns: isbns) {
-                    if !b.tags.contains(FinishedLog.dnfTag) { b.tags.append(FinishedLog.dnfTag) }
-                    r.dnfTagged.append(b.title)
+                    if !b.tags.contains(FinishedLog.dnfTag) {
+                        b.tags.append(FinishedLog.dnfTag)
+                        r.dnfTagged.append(b.title)
+                    }
                 } else {
                     r.dnfNotInLibrary += 1
                 }
             default:
                 break
             }
+        }
+        for id in finishedByImport where latestRead[id] == nil {
+            guard let b = byID[id] else { continue }
+            b.status = b.progress > 0.001 ? .reading : .unread
+            b.finishedDate = nil
+            r.unfinished += 1
         }
         try? context.save()
         return r

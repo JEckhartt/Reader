@@ -112,6 +112,7 @@ struct StatsView: View {
                     var parts = ["Imported \(r.imported) finished book\(r.imported == 1 ? "" : "s")"]
                     if r.noDate > 0 { parts.append("\(r.noDate) without read date skipped") }
                     if !r.dnfTagged.isEmpty { parts.append("\(r.dnfTagged.count) tagged “\(FinishedLog.dnfTag)”") }
+                    if r.unfinished > 0 { parts.append("\(r.unfinished) wrongly finished book\(r.unfinished == 1 ? "" : "s") put back") }
                     importer.show(parts.joined(separator: " · "), seconds: 10)
                 } catch {
                     importer.show(error.localizedDescription)
