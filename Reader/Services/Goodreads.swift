@@ -282,6 +282,7 @@ enum GoodreadsImport {
     static func normalize(_ s: String) -> String {
         var x = s.replacingOccurrences(of: "\\s*\\([^)]*#[^)]*\\)\\s*$", with: "", options: .regularExpression)
         x = x.lowercased().folding(options: .diacriticInsensitive, locale: nil)
+        x = x.replacingOccurrences(of: "&", with: " and ")   // "Cut & Run" = "Cut and Run"
         x = x.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || $0 == " " }.map(String.init).joined()
         return x.split(separator: " ").joined(separator: " ")
     }
