@@ -121,7 +121,7 @@ final class BookImporter: ObservableObject {
         if pct >= 100 {
             if book.status != .finished {
                 book.status = .finished
-                book.finishedDate = s.lastRead ?? Date()
+                book.finishedDate = s.lastRead
             }
             book.progress = 1
         } else if pct > 0 {

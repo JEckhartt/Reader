@@ -156,14 +156,12 @@ enum LibraryActions {
     static func setStatus(_ status: ReadingStatus, for book: Book) {
         let wasFinished = book.status == .finished
         book.status = status
-        if status == .finished && !wasFinished {
-            book.finishedDate = Date()
-            FinishedLog.bookFinished(book)
-        } else if status != .finished && wasFinished {
+        // Marking a book finished adds no date: dates come from Goodreads or the dates editor.
+        if status != .finished && wasFinished {
             FinishedLog.bookUnfinished(book)
         }
         switch status {
-        case .finished: if book.finishedDate == nil { book.finishedDate = Date() }
+        case .finished: break
         case .unread:
             book.finishedDate = nil
             book.startedDate = nil

@@ -438,6 +438,7 @@ private struct ReadingDatesEditor: View {
     @State private var hasStart: Bool
     @State private var start: Date
     @State private var hasFinish: Bool
+    @State private var hasFinishDate: Bool
     @State private var finish: Date
 
     init(book: Book) {
@@ -445,6 +446,7 @@ private struct ReadingDatesEditor: View {
         _hasStart = State(initialValue: book.startedDate != nil)
         _start = State(initialValue: book.startedDate ?? Date())
         _hasFinish = State(initialValue: book.status == .finished)
+        _hasFinishDate = State(initialValue: book.finishedDate != nil)
         _finish = State(initialValue: book.finishedDate ?? Date())
     }
 
@@ -460,6 +462,9 @@ private struct ReadingDatesEditor: View {
                 Section {
                     Toggle("Finished", isOn: $hasFinish.animation())
                     if hasFinish {
+                        Toggle("Finish date", isOn: $hasFinishDate.animation())
+                    }
+                    if hasFinish && hasFinishDate {
                         DatePicker("Date", selection: $finish, in: (hasStart ? start : .distantPast)...Date(), displayedComponents: .date)
                     }
                 } footer: {
@@ -479,14 +484,7 @@ private struct ReadingDatesEditor: View {
     private func save() {
         if hasFinish {
             if book.status != .finished { LibraryActions.setStatus(.finished, for: book) }
-            let date = hasStart ? max(finish, start) : finish
-            book.finishedDate = date
-            // Keep the finished history (stats) in step: its latest entry for this book.
-            if let ctx = book.modelContext {
-                let id: UUID? = book.id
-                let d = FetchDescriptor<FinishedEntry>(predicate: #Predicate { $0.bookID == id }, sortBy: [SortDescriptor(\.date, order: .reverse)])
-                if let e = try? ctx.fetch(d).first { e.date = date }
-            }
+            FinishedLog.setFinishDate(hasFinishDate ? (hasStart ? max(finish, start) : finish) : nil, for: book)
         } else if book.status == .finished {
             LibraryActions.setStatus(.reading, for: book)
         }

@@ -178,19 +178,42 @@ enum BookMatch {
 enum FinishedLog {
     static let dnfTag = "Did not finish"
 
+    /// Sets (or clears) a book's finish date and keeps its entry in the finished history in step.
     @MainActor
-    static func bookFinished(_ book: Book) {
-        guard let ctx = book.modelContext else { return }
-        ctx.insert(FinishedEntry(title: book.title, author: book.author, date: book.finishedDate ?? Date(), source: "app", bookID: book.id))
-    }
-
-    /// Undo for un-finishing a book in Reader: removes its latest entry made in the app.
-    @MainActor
-    static func bookUnfinished(_ book: Book) {
-        guard let ctx = book.modelContext else { return }
+    static func setFinishDate(_ date: Date?, for book: Book) {
+        guard let ctx = book.modelContext else { book.finishedDate = date; return }
         let id: UUID? = book.id
         let d = FetchDescriptor<FinishedEntry>(predicate: #Predicate { $0.bookID == id }, sortBy: [SortDescriptor(\.date, order: .reverse)])
-        if let e = try? ctx.fetch(d).first { ctx.delete(e) }
+        let current = book.finishedDate.flatMap { fd in (try? ctx.fetch(d))?.first { $0.date == fd } }
+        switch (date, current) {
+        case let (date?, e?): e.date = date
+        case let (date?, nil): ctx.insert(FinishedEntry(title: book.title, author: book.author, date: date, source: "app", bookID: book.id))
+        case let (nil, e?): ctx.delete(e)
+        case (nil, nil): break
+        }
+        book.finishedDate = date
+    }
+
+    /// Un-finishing a book in Reader removes the history entry for its current finish date only.
+    @MainActor
+    static func bookUnfinished(_ book: Book) {
+        setFinishDate(nil, for: book)
+    }
+
+    /// Once: clear the finish dates Reader stamped with today's date (14 Dec 2026) when it
+    /// marked books finished; the books stay finished, just without a date.
+    @MainActor
+    static func clearStampedDates(context: ModelContext) {
+        let key = "clearedStampedFinishDates"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        let cal = Calendar.current
+        let day = cal.date(from: DateComponents(year: 2026, month: 12, day: 14))!
+        let entries = (try? context.fetch(FetchDescriptor<FinishedEntry>())) ?? []
+        for e in entries where e.source == "app" && cal.isDate(e.date, inSameDayAs: day) { context.delete(e) }
+        let books = (try? context.fetch(FetchDescriptor<Book>())) ?? []
+        for b in books { if let d = b.finishedDate, cal.isDate(d, inSameDayAs: day) { b.finishedDate = nil } }
+        try? context.save()
+        UserDefaults.standard.set(true, forKey: key)
     }
 
     /// Once: turn books already marked finished into entries.

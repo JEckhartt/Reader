@@ -203,6 +203,7 @@ struct RootView: View {
             }
             if changed { try? context.save() }
             FinishedLog.seedIfNeeded(context: context)
+            FinishedLog.clearStampedDates(context: context)
             WantToRead.cleanUp(context: context)
             LibraryBackup.automaticIfDue(context: context)
             await PageEstimator.fillMissing(context: context)
