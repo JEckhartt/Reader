@@ -24,6 +24,16 @@ enum ReaderJS {
   head.appendChild(userStyle);
   head.appendChild(pageStyle);
 
+  // Body text the book aligns left or justified follows the Justify setting (data-ra);
+  // text the book centres or right-aligns (titles, dedications) keeps its alignment.
+  if (d.body) {
+    var blocks = d.body.querySelectorAll('p, li, dd, dt, blockquote, div');
+    for (var i = 0; i < blocks.length; i++) {
+      var ta = getComputedStyle(blocks[i]).textAlign;
+      if (ta === 'left' || ta === 'start' || ta === 'justify' || ta === 'auto' || ta === '-webkit-auto') { blocks[i].setAttribute('data-ra', ''); }
+    }
+  }
+
   var cfg = { paginated: true, margin: 24, top: 36, bottom: 36, animate: true };
   var page = 0, pages = 1, textCache = null, posTimer = null, lastStart = -1, applied = false;
   var lastW = 0, lastH = 0;

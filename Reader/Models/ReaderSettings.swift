@@ -130,6 +130,7 @@ struct ReaderPrefs: Codable, Equatable {
         body { background: transparent !important; color: \(fg) !important; font-size: \(Int(fontSize))px !important; line-height: \(lineHeight) !important; text-align: \(justify ? "justify" : "start") !important; -webkit-hyphens: \(hyphenate ? "auto" : "manual") !important; hyphens: \(hyphenate ? "auto" : "manual") !important; overflow-wrap: break-word; -webkit-font-smoothing: antialiased; \(family) \(boldText ? "font-weight: 600 !important;" : "") }
         body *:not(mark):not(a) { color: inherit !important; background-color: transparent !important; }
         p, li, blockquote, dd, dt { line-height: inherit !important; }
+        [data-ra] { text-align: \(justify ? "justify" : "start") !important; }
         \(familyInherit)
         a, a * { color: \(accent) !important; text-decoration: none !important; }
         img { max-width: 100% !important; height: auto; }
