@@ -24,9 +24,12 @@ struct ReaderApp: App {
     }
 }
 
-/// Opens the library database. If it can't be opened, the app shows the error instead of
-/// starting with an empty library (which is what SwiftUI's .modelContainer(for:) does),
-/// and a copy of the database is put in Files › On My iPhone › Reader › Database Backup.
+/// Opens the library database at a fixed path in the app's OWN container:
+/// Application Support/Reader.store. Never the default location: when a signing tool adds
+/// an App Group, SwiftData's default puts "default.store" in the group folder that every
+/// app signed with the same profile shares, and another app can overwrite it.
+/// If it can't be opened, the app shows the error instead of starting with an empty
+/// library, and a copy is put in Files › On My iPhone › Reader › Database Backup.
 @MainActor
 final class LibraryStore: ObservableObject {
     @Published var container: ModelContainer?
@@ -34,13 +37,31 @@ final class LibraryStore: ObservableObject {
 
     static let schema = Schema([Book.self, Annotation.self, BookCollection.self, ReadingDay.self, FinishedEntry.self, WantToRead.self])
 
-    static var storeURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("default.store")
+    private static var appSupport: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
     }
+
+    static var storeURL: URL { appSupport.appendingPathComponent("Reader.store") }
 
     init() { load() }
 
+    /// Builds before this one used Application Support/default.store in this app's own
+    /// container; move it to Reader.store once. Only this app's sandbox is touched.
+    private static func moveOldStore() {
+        let fm = FileManager.default
+        let old = appSupport.appendingPathComponent("default.store")
+        guard !fm.fileExists(atPath: storeURL.path), fm.fileExists(atPath: old.path) else { return }
+        for suffix in ["", "-wal", "-shm"] {
+            let src = URL(fileURLWithPath: old.path + suffix)
+            guard fm.fileExists(atPath: src.path) else { continue }
+            try? fm.moveItem(at: src, to: URL(fileURLWithPath: storeURL.path + suffix))
+        }
+    }
+
     func load() {
+        Self.moveOldStore()
         do {
             container = try ModelContainer(for: Self.schema, configurations: ModelConfiguration(schema: Self.schema, url: Self.storeURL))
             error = nil
@@ -182,6 +203,7 @@ struct RootView: View {
             if changed { try? context.save() }
             FinishedLog.seedIfNeeded(context: context)
             WantToRead.cleanUp(context: context)
+            LibraryBackup.automaticIfDue(context: context)
             await PageEstimator.fillMissing(context: context)
         }
         .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
