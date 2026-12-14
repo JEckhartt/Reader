@@ -110,7 +110,7 @@ struct StatsView: View {
                 do {
                     let r = try GoodreadsImport.run(url, context: context)
                     var parts = ["Imported \(r.imported) finished book\(r.imported == 1 ? "" : "s")"]
-                    if r.noDate > 0 { parts.append("\(r.noDate) without read date skipped") }
+                    if r.noDate > 0 { parts.append("\(r.noDate) read without a date: finished, no date") }
                     if !r.dnfTagged.isEmpty { parts.append("\(r.dnfTagged.count) tagged “\(FinishedLog.dnfTag)”") }
                     if r.unfinished > 0 { parts.append("\(r.unfinished) wrongly finished book\(r.unfinished == 1 ? "" : "s") put back") }
                     importer.show(parts.joined(separator: " · "), seconds: 10)

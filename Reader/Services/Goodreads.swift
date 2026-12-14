@@ -284,13 +284,17 @@ enum GoodreadsImport {
         var r = Result()
         var latestRead: [UUID: Date] = [:]
         // Read books with no library book of exactly that title, for the subtitle pass below.
-        var unmatched: [(title: String, author: String, others: String, date: Date, entry: FinishedEntry)] = []
+        var unmatched: [(title: String, author: String, others: String, date: Date?, entry: FinishedEntry?)] = []
         var exactHits = Set<UUID>()
-        func finish(_ matches: [Book], on d: Date, entry e: FinishedEntry) {
-            if e.bookID == nil { e.bookID = matches.first?.id }
+        var readHits = Set<UUID>()
+        // Read without a date in Goodreads: finished, no finish date.
+        func finish(_ matches: [Book], on d: Date?, entry e: FinishedEntry?) {
+            if let e, e.bookID == nil { e.bookID = matches.first?.id }
             for b in matches {
                 b.status = .finished
-                if (latestRead[b.id] ?? .distantPast) < d { latestRead[b.id] = d; b.finishedDate = d }
+                readHits.insert(b.id)
+                if let d, (latestRead[b.id] ?? .distantPast) < d { latestRead[b.id] = d; b.finishedDate = d }
+                else if latestRead[b.id] == nil { b.finishedDate = nil }
             }
         }
         for row in rows.dropFirst() {
@@ -300,9 +304,10 @@ enum GoodreadsImport {
             let author = v(iAuthor)
             switch v(iShelf) {
             case "read":
-                guard let d = parseDate(v(iRead)) else { r.noDate += 1; continue }
-                let e = FinishedEntry(title: title, author: author, date: d, source: "goodreads")
-                e.pages = Int(v(iPages)) ?? 0
+                let d = parseDate(v(iRead))
+                if d == nil { r.noDate += 1 }
+                let e = d.map { FinishedEntry(title: title, author: author, date: $0, source: "goodreads") }
+                e?.pages = Int(v(iPages)) ?? 0
                 // A library book you've read (same title and author): finished on the
                 // Goodreads date, whatever its status was. Read more than once: the latest date.
                 let matches = library.findAll(title: title, author: author, others: v(iOthers))
@@ -312,8 +317,7 @@ enum GoodreadsImport {
                     finish(matches, on: d, entry: e)
                     exactHits.formUnion(matches.map(\.id))
                 }
-                context.insert(e)
-                r.imported += 1
+                if let e { context.insert(e); r.imported += 1 }
             case "did-not-finish":
                 let matches = library.findAll(title: title, author: author, others: v(iOthers))
                 for b in matches where !b.tags.contains(FinishedLog.dnfTag) {
@@ -330,7 +334,7 @@ enum GoodreadsImport {
         // Subtitles: "Tales from the Gas Station: Volume One" in Goodreads, "Tales From the
         // Gas Station" in the library. Same author; the series number must agree when both
         // have one; and only when no other Goodreads title lands on the same book.
-        var candidates: [UUID: [(title: String, date: Date, entry: FinishedEntry)]] = [:]
+        var candidates: [UUID: [(title: String, date: Date?, entry: FinishedEntry?)]] = [:]
         for u in unmatched {
             guard let short = BookMatch.shortKey(u.title) else { continue }
             let number = BookMatch.seriesNumber(u.title)
@@ -343,7 +347,7 @@ enum GoodreadsImport {
         for u in unmatched {
             guard let sk = BookMatch.seriesKey(fromGoodreads: u.title) else { continue }
             for b in library.findAll(seriesKey: sk, author: u.author, others: u.others) where !exactHits.contains(b.id) {
-                if candidates[b.id]?.contains(where: { $0.entry === u.entry }) == true { continue }
+                if candidates[b.id]?.contains(where: { $0.title == u.title }) == true { continue }
                 candidates[b.id, default: []].append((u.title, u.date, u.entry))
             }
         }
@@ -352,7 +356,7 @@ enum GoodreadsImport {
             for c in list { finish([b], on: c.date, entry: c.entry) }
         }
 
-        for id in finishedByImport where latestRead[id] == nil {
+        for id in finishedByImport where !readHits.contains(id) {
             guard let b = byID[id] else { continue }
             b.status = b.progress > 0.001 ? .reading : .unread
             b.finishedDate = nil
