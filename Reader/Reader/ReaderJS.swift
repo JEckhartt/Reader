@@ -175,7 +175,11 @@ enum ReaderJS {
       window.scrollTo(0, resolve(target));
     }
     applied = true;
-    post({ type: 'ready', page: page, pages: pages });
+    // Report ready only after the styled page has been painted (two frames later),
+    // so the app never reveals the book's unstyled first paint.
+    requestAnimationFrame(function () { requestAnimationFrame(function () {
+      post({ type: 'ready', page: page, pages: pages });
+    }); });
     schedulePos();
   }
 
