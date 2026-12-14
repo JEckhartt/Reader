@@ -228,6 +228,16 @@ final class BookImporter: ObservableObject {
         Task { await runFolderImport(folder, context: context, rescan: false) }
     }
 
+    /// Number of books the scan at launch added; shown with a View button.
+    @Published var newBooksNotice: Int?
+
+    /// At launch: quietly imports books added to the library folder. Says nothing unless
+    /// it found new books.
+    func rescanAtLaunch(context: ModelContext) {
+        guard !busy, let folder = LibraryFolder.resolve() else { return }
+        Task { await runFolderImport(folder, context: context, rescan: true, quiet: true) }
+    }
+
     /// Imports books added to the library folder since the last import.
     func rescanLibraryFolder(context: ModelContext) {
         guard let folder = LibraryFolder.resolve() else {
@@ -238,24 +248,29 @@ final class BookImporter: ObservableObject {
         Task { await runFolderImport(folder, context: context, rescan: true) }
     }
 
-    private func runFolderImport(_ folder: URL, context: ModelContext, rescan: Bool) async {
+    private func runFolderImport(_ folder: URL, context: ModelContext, rescan: Bool, quiet: Bool = false) async {
         let displayName = folder.lastPathComponent
-        busy = true
-        progressText = "Scanning “\(displayName)”…"
+        if !quiet {
+            busy = true
+            progressText = "Scanning “\(displayName)”…"
+        }
         let accessing = folder.startAccessingSecurityScopedResource()
         defer {
             if accessing { folder.stopAccessingSecurityScopedResource() }
-            busy = false
-            progressText = nil
+            if !quiet {
+                busy = false
+                progressText = nil
+            }
         }
-        let items = await Task.detached(priority: .userInitiated) { BookImporter.collectBooks(in: folder) }.value
+        let items = await Task.detached(priority: quiet ? .utility : .userInitiated) { BookImporter.collectBooks(in: folder) }.value
         guard !items.isEmpty else {
-            show("No books found in “\(displayName)”.")
+            if !quiet { show("No books found in “\(displayName)”.") }
             return
         }
         let existing = (try? context.fetch(FetchDescriptor<Book>())) ?? []
         let linked = Set(existing.map(\.sourcePath).filter { !$0.isEmpty })
-        let removed = rescan ? LibraryFolder.removedPaths : []
+        var removed = rescan ? LibraryFolder.removedPaths : []
+        if quiet { removed.formUnion(LibraryFolder.failedPaths) }
         var added = 0
         var rep = ImportReport(folder: displayName)
         let todo = items.filter { !linked.contains($0.relativePath) && !removed.contains($0.relativePath) }
@@ -263,7 +278,7 @@ final class BookImporter: ObservableObject {
             rep.already = items.filter { linked.contains($0.relativePath) }.map(\.relativePath)
         }
         for (i, item) in todo.enumerated() {
-            progressText = "Importing \(i + 1) of \(todo.count)…"
+            if !quiet { progressText = "Importing \(i + 1) of \(todo.count)…" }
             // Cheap check first: a Calibre book we already have (matched by UUID/ISBN/title) only gets linked.
             let opf = await Task.detached(priority: .userInitiated) { Sidecar.loadOPF(besides: item.url) }.value
             if let opf, let format = BookProcessor.format(forExtension: (item.name as NSString).pathExtension) {
@@ -295,8 +310,17 @@ final class BookImporter: ObservableObject {
             }
         }
         try? context.save()
-        progressText = "Counting pages…"
+        if quiet {
+            LibraryFolder.failedPaths.formUnion(rep.failed.map(\.path))
+        } else {
+            LibraryFolder.failedPaths = Set(rep.failed.map(\.path))
+        }
+        if !quiet { progressText = "Counting pages…" }
         await PageEstimator.fillMissing(context: context)
+        if quiet {
+            if added > 0 { newBooksNotice = added }
+            return
+        }
         if rescan && added == 0 && rep.failed.isEmpty && rep.already.isEmpty {
             show("No new books in “\(displayName)”.")
             return
@@ -400,6 +424,14 @@ enum LibraryFolder {
     /// Books removed from Reader that a rescan shouldn't bring back.
     static var removedPaths: Set<String> {
         Set(UserDefaults.standard.stringArray(forKey: removedKey) ?? [])
+    }
+
+    private static let failedKey = "libraryFolderFailed"
+
+    /// Files that couldn't be imported; the scan at launch skips them (a manual rescan retries).
+    static var failedPaths: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: failedKey) ?? []) }
+        set { UserDefaults.standard.set(Array(newValue), forKey: failedKey) }
     }
 
     static func markRemoved(_ path: String) {

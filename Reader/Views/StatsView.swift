@@ -265,45 +265,211 @@ private struct FinishedList: View {
     let year: Int
     @Query(sort: \FinishedEntry.date, order: .reverse) private var entries: [FinishedEntry]
     @Query private var books: [Book]
+    @Query private var days: [ReadingDay]
+    @AppStorage("yearlyGoal") private var goal = 12
     @Environment(\.modelContext) private var context
     @State private var infoBook: Book?
 
+    private struct Item {
+        let entry: FinishedEntry
+        let book: Book?
+        let pages: Int
+        var title: String { book?.title ?? GoodreadsImport.splitSeries(entry.title).0 }
+    }
+
+    private static let monthNames: [String] = DateFormatter().monthSymbols
+
     var body: some View {
+        let cal = Calendar.current
         let index = BookMatch.Index(books)
-        let shown = entries.filter { Calendar.current.component(.year, from: $0.date) == year }
+        let items: [Item] = entries.filter { cal.component(.year, from: $0.date) == year }.map { e in
+            let book = e.bookID.flatMap { id in books.first { $0.id == id } } ?? index.find(title: e.title, author: e.author, isbns: [])
+            let pages = e.pages > 0 ? e.pages : (book?.estimatedPages ?? 0)
+            return Item(entry: e, book: book, pages: max(0, pages))
+        }
         List {
-            ForEach(shown) { e in
-                let book = e.bookID.flatMap { id in books.first { $0.id == id } }
-                    ?? index.find(title: e.title, author: e.author, isbns: [])
-                Button {
-                    infoBook = book
-                } label: {
-                    HStack(spacing: 12) {
-                        CoverImage(url: book.flatMap { $0.hasCover ? $0.coverURL : nil }, title: e.title, author: e.author)
-                            .frame(width: 40)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(book?.title ?? GoodreadsImport.splitSeries(e.title).0).lineLimit(2)
-                            Text(e.author.isEmpty ? "Unknown author" : e.author).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        Spacer()
-                        Text(e.date.formatted(.dateTime.day().month(.abbreviated))).font(.caption).foregroundStyle(.secondary)
-                        if book != nil {
-                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                        }
-                    }
-                    .contentShape(Rectangle())
+            if !items.isEmpty {
+                summary(items).listRowSeparator(.hidden).listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+            }
+            Section {
+                ForEach(items, id: \.entry.id) { item in
+                    row(item)
                 }
-                .buttonStyle(.plain)
-                .swipeActions(edge: .trailing) {
-                    // Only removes the entry from this year's list; the book keeps its status.
-                    Button(role: .destructive) {
-                        context.delete(e)
-                        try? context.save()
-                    } label: { Label("Delete", systemImage: "trash") }
+            } header: {
+                HStack {
+                    Text("All \(items.count) book\(items.count == 1 ? "" : "s")").font(.headline).foregroundStyle(.primary)
+                    Spacer()
+                    Text("Swipe left to remove").font(.caption).foregroundStyle(.secondary)
                 }
+                .textCase(nil)
             }
         }
+        .listStyle(.plain)
         .navigationTitle(String(year))
         .sheet(item: $infoBook) { BookInfoView(book: $0) }
+    }
+
+    // MARK: Summary
+
+    private func summary(_ items: [Item]) -> some View {
+        let cal = Calendar.current
+        let withPages = items.filter { $0.pages > 0 }
+        let totalPages = withPages.reduce(0) { $0 + $1.pages }
+        var perMonth = [Int](repeating: 0, count: 12)
+        for i in items { perMonth[cal.component(.month, from: i.entry.date) - 1] += 1 }
+        let isThisYear = year == cal.component(.year, from: Date())
+        let monthsSoFar = isThisYear ? cal.component(.month, from: Date()) : 12
+        let perMonthAvg = Double(items.count) / Double(max(1, monthsSoFar))
+        let best = perMonth.enumerated().max { $0.element < $1.element }
+        let seconds = days.filter { $0.day.hasPrefix("\(year)-") }.reduce(0) { $0 + $1.seconds }
+        let top = max(1, perMonth.max() ?? 1)
+        let tiles = tileList(withPages: withPages, best: best, seconds: seconds)
+        let authors = topAuthors(items)
+
+        return VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text("\(items.count)").font(.system(size: 56, weight: .heavy)).foregroundStyle(Color.accentColor)
+                    Text(items.count == 1 ? "book read" : "books read").font(.title3.weight(.semibold))
+                }
+                Text(subtitle(items: items, totalPages: totalPages, withPages: withPages.count, perMonthAvg: perMonthAvg, isThisYear: isThisYear))
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Books per month").font(.footnote).foregroundStyle(.secondary)
+                HStack(alignment: .bottom, spacing: 0) {
+                    ForEach(0..<12, id: \.self) { m in
+                        VStack(spacing: 6) {
+                            ZStack(alignment: .bottom) {
+                                Color.clear.frame(height: 80)
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(perMonth[m] == top && perMonth[m] > 0 ? Color.accentColor : Color.accentColor.opacity(0.45))
+                                    .frame(width: 16, height: perMonth[m] == 0 ? 2 : CGFloat(80 * perMonth[m] / top))
+                            }
+                            Text(String(Self.monthNames.indices.contains(m) ? Self.monthNames[m].prefix(1) : ""))
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(Self.monthNames.indices.contains(m) ? Self.monthNames[m] : ""): \(perMonth[m])")
+                    }
+                }
+            }
+            .padding(14)
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+            if !tiles.isEmpty {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    ForEach(Array(tiles.enumerated()), id: \.offset) { _, t in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(t.0).font(.caption).foregroundStyle(.secondary)
+                            Text(t.1).font(.headline).lineLimit(2).multilineTextAlignment(.leading)
+                            Text(t.2).font(.footnote).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 86, alignment: .topLeading)
+                        .padding(14)
+                        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+                }
+            }
+
+            if !authors.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Top authors").font(.headline).padding(.bottom, 2)
+                    ForEach(Array(authors.enumerated()), id: \.offset) { i, a in
+                        HStack(spacing: 12) {
+                            Text("\(i + 1)").font(.subheadline.weight(.bold)).foregroundStyle(Color.accentColor).frame(width: 22, alignment: .leading)
+                            Text(a.name).font(.subheadline)
+                            Spacer()
+                            Text("\(a.count) book\(a.count == 1 ? "" : "s")").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 11)
+                        if i < authors.count - 1 { Divider() }
+                    }
+                }
+                .padding(.top, 6)
+            }
+        }
+    }
+
+    private func subtitle(items: [Item], totalPages: Int, withPages: Int, perMonthAvg: Double, isThisYear: Bool) -> String {
+        var parts: [String] = []
+        if totalPages > 0 {
+            var p = "About \(totalPages.formatted()) pages"
+            if withPages < items.count { p += " (\(items.count - withPages) without a page count)" }
+            parts.append(p)
+        }
+        parts.append(String(format: "%.1f books a month", perMonthAvg))
+        if isThisYear {
+            let sorted = items.map(\.entry.date).sorted()
+            if sorted.count >= goal {
+                let month = Calendar.current.component(.month, from: sorted[goal - 1])
+                parts.append("goal of \(goal) reached in \(Self.monthNames.indices.contains(month - 1) ? Self.monthNames[month - 1] : "")")
+            } else {
+                parts.append("\(goal - sorted.count) to go for your goal of \(goal)")
+            }
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func tileList(withPages: [Item], best: (offset: Int, element: Int)?, seconds: Double) -> [(String, String, String)] {
+        var t: [(String, String, String)] = []
+        if let longest = withPages.max(by: { $0.pages < $1.pages }) {
+            t.append(("LONGEST", longest.title, "~\(longest.pages.formatted()) pages"))
+        }
+        if withPages.count > 1, let shortest = withPages.min(by: { $0.pages < $1.pages }) {
+            t.append(("SHORTEST", shortest.title, "~\(shortest.pages.formatted()) pages"))
+        }
+        if let best, best.element > 0 {
+            t.append(("BEST MONTH", Self.monthNames.indices.contains(best.offset) ? Self.monthNames[best.offset] : "", "\(best.element) book\(best.element == 1 ? "" : "s")"))
+        }
+        if seconds >= 60 {
+            t.append(("READING TIME", StatsView.duration(seconds), "in Reader"))
+        }
+        return t
+    }
+
+    private func topAuthors(_ items: [Item]) -> [(name: String, count: Int)] {
+        var c: [String: Int] = [:]
+        for i in items {
+            let a = (i.book?.author ?? i.entry.author).trimmed
+            if !a.isEmpty { c[a, default: 0] += 1 }
+        }
+        return c.map { (name: $0.key, count: $0.value) }
+            .sorted { $0.count == $1.count ? $0.name < $1.name : $0.count > $1.count }
+            .prefix(3).map { $0 }
+    }
+
+    // MARK: List
+
+    private func row(_ item: Item) -> some View {
+        let e = item.entry, book = item.book
+        return Button {
+            infoBook = book
+        } label: {
+            HStack(spacing: 12) {
+                CoverImage(url: book.flatMap { $0.hasCover ? $0.coverURL : nil }, title: e.title, author: e.author)
+                    .frame(width: 40)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title).lineLimit(2)
+                    Text(e.author.isEmpty ? "Unknown author" : e.author).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+                Text(e.date.formatted(.dateTime.day().month(.abbreviated))).font(.caption).foregroundStyle(.secondary)
+                if book != nil {
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .swipeActions(edge: .trailing) {
+            // Only removes the entry from this year's list; the book keeps its status.
+            Button(role: .destructive) {
+                context.delete(e)
+                try? context.save()
+            } label: { Label("Delete", systemImage: "trash") }
+        }
     }
 }

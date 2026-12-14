@@ -205,6 +205,7 @@ struct RootView: View {
             WantToRead.cleanUp(context: context)
             LibraryBackup.automaticIfDue(context: context)
             await PageEstimator.fillMissing(context: context)
+            importer.rescanAtLaunch(context: context)
         }
         .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
     }
@@ -212,9 +213,41 @@ struct RootView: View {
 
 struct ToastView: View {
     @EnvironmentObject private var importer: BookImporter
+    @EnvironmentObject private var app: AppState
     var body: some View {
         VStack {
-            if importer.busy {
+            if let n = importer.newBooksNotice, !importer.busy {
+                HStack(spacing: 12) {
+                    Image(systemName: "arrow.triangle.2.circlepath").font(.title3).foregroundStyle(Color.accentColor)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("\(n) new book\(n == 1 ? "" : "s") from \(importer.libraryFolderName ?? "your library folder")")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Found when the app opened").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    Button("View") {
+                        UserDefaults.standard.set(LibraryBrowse.books.rawValue, forKey: "libraryBrowse")
+                        UserDefaults.standard.set(LibrarySort.added.rawValue, forKey: "librarySort")
+                        app.tab = .library
+                        importer.newBooksNotice = nil
+                    }
+                    .font(.subheadline.weight(.bold))
+                    .buttonStyle(.borderedProminent)
+                    .foregroundStyle(Color.black)
+                    Button { importer.newBooksNotice = nil } label: { Image(systemName: "xmark").font(.caption.weight(.bold)) }
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Dismiss")
+                }
+                .padding(.leading, 16).padding(.trailing, 12).padding(.vertical, 12)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .shadow(color: .black.opacity(0.2), radius: 14, y: 6)
+                .padding(.horizontal, 16)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .task {
+                    try? await Task.sleep(nanoseconds: 12_000_000_000)
+                    importer.newBooksNotice = nil
+                }
+            } else if importer.busy {
                 HStack(spacing: 10) {
                     ProgressView()
                     Text(importer.progressText ?? "Importing…").monospacedDigit()
@@ -231,6 +264,7 @@ struct ToastView: View {
         .padding(.bottom, 64)
         .animation(.spring(duration: 0.3), value: importer.toast)
         .animation(.spring(duration: 0.3), value: importer.busy)
+        .animation(.spring(duration: 0.3), value: importer.newBooksNotice)
     }
 }
 

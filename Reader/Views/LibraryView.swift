@@ -16,11 +16,12 @@ enum LibraryBrowse: String, CaseIterable, Identifiable {
 }
 
 enum LibrarySort: String, CaseIterable, Identifiable {
-    case recent, added, title, author, series, progress
+    case recent, finished, added, title, author, series, progress
     var id: String { rawValue }
     var label: String {
         switch self {
         case .recent: return "Recently Read"
+        case .finished: return "Recently Finished"
         case .added: return "Recently Added"
         case .title: return "Title"
         case .author: return "Author"
@@ -52,6 +53,7 @@ struct LibraryView: View {
     @State private var selection: Set<UUID>?
     @AppStorage("libraryBrowse") private var browseRaw = LibraryBrowse.books.rawValue
     @EnvironmentObject private var importer: BookImporter
+    @Query private var finishedEntries: [FinishedEntry]
 
     private var browse: LibraryBrowse { LibraryBrowse(rawValue: browseRaw) ?? .books }
 
@@ -93,6 +95,17 @@ struct LibraryView: View {
         switch sort {
         case .recent:
             return list.sorted { latest($0, { $0.lastOpened ?? $0.addedDate }) > latest($1, { $0.lastOpened ?? $0.addedDate }) }
+        case .finished:
+            let f = finishedDates
+            func last(_ g: BookGroup) -> Date? { g.books.compactMap { f[$0.id] }.max() }
+            return list.sorted {
+                switch (last($0), last($1)) {
+                case let (a?, b?): return a > b
+                case (.some, nil): return true
+                case (nil, .some): return false
+                default: return byName($0, $1)
+                }
+            }
         case .added:
             return list.sorted { latest($0, \.addedDate) > latest($1, \.addedDate) }
         case .author:
@@ -113,9 +126,23 @@ struct LibraryView: View {
         return counts.max { $0.value.count < $1.value.count }?.key ?? ""
     }
 
+    /// Latest date each book was finished: from Reader, or from the Goodreads history.
+    private var finishedDates: [UUID: Date] {
+        var out: [UUID: Date] = [:]
+        func note(_ id: UUID, _ d: Date) { if out[id].map({ d > $0 }) ?? true { out[id] = d } }
+        for b in books { if let d = b.finishedDate, b.status == .finished { note(b.id, d) } }
+        let index = BookMatch.Index(books)
+        for e in finishedEntries {
+            if let id = e.bookID, books.contains(where: { $0.id == id }) { note(id, e.date) }
+            else if let b = index.find(title: e.title, author: e.author, isbns: []) { note(b.id, e.date) }
+        }
+        return out
+    }
+
     private var groupSortLabel: String {
         switch sort {
         case .recent: return "recently read"
+        case .finished: return "recently finished"
         case .added: return "recently added"
         case .author: return "author"
         case .progress: return "progress"
@@ -129,6 +156,16 @@ struct LibraryView: View {
         if !q.isEmpty { list = list.filter { $0.title.lowercased().contains(q) || $0.author.lowercased().contains(q) } }
         switch sort {
         case .recent: list.sort { ($0.lastOpened ?? $0.dateAdded) > ($1.lastOpened ?? $1.dateAdded) }
+        case .finished:
+            let f = finishedDates
+            list.sort {
+                switch (f[$0.id], f[$1.id]) {
+                case let (a?, b?): return a > b
+                case (.some, nil): return true
+                case (nil, .some): return false
+                default: return $0.title.localizedStandardCompare($1.title) == .orderedAscending
+                }
+            }
         case .added: list.sort { $0.addedDate > $1.addedDate }
         case .title: list.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         case .author: list.sort { $0.author.localizedStandardCompare($1.author) == .orderedAscending }
@@ -158,6 +195,9 @@ struct LibraryView: View {
                     ScrollView { EmptyLibrary() }
                 } else {
                     ScrollView {
+                        if !search.trimmed.isEmpty {
+                            LibrarySearchResults(query: search, books: books) { infoBook = $0 }
+                        } else {
                         browseBar
                         if browse == .books { filterBar }
                         if browse != .books {
@@ -186,8 +226,9 @@ struct LibraryView: View {
                             }
                             .padding(.horizontal)
                         }
+                        }
                     }
-                    .searchable(text: $search, prompt: browse == .books ? "Title or author" : "Search \(browse.label.lowercased())")
+                    .searchable(text: $search, prompt: "Search library")
                 }
             }
             .navigationTitle(title)
@@ -264,6 +305,7 @@ struct LibraryView: View {
 
     @ViewBuilder private var groupList: some View {
         let items = groups
+        let dates = sort == .finished ? finishedDates : [:]
         if items.isEmpty {
             Text(search.isEmpty ? "No \(browse.label.lowercased()) yet." : "No matches.")
                 .foregroundStyle(.secondary).padding(.top, 60)
@@ -297,6 +339,10 @@ struct LibraryView: View {
                                         Text("\(read) of \(g.books.count) read").font(.caption).foregroundStyle(.secondary)
                                     }
                                     .padding(.top, 5)
+                                    if sort == .finished, let d = g.books.compactMap({ dates[$0.id] }).max() {
+                                        Text("Finished \(d.formatted(date: .abbreviated, time: .omitted))")
+                                            .font(.caption).foregroundStyle(Color.accentColor)
+                                    }
                                 }
                             }
                             Spacer()

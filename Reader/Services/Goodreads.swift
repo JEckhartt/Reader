@@ -12,6 +12,8 @@ final class FinishedEntry {
     var source: String = "app"
     /// The library book, when finished in Reader.
     var bookID: UUID?
+    /// Page count from Goodreads (0 = unknown).
+    var pages: Int = 0
 
     init(title: String, author: String, date: Date, source: String, bookID: UUID? = nil) {
         self.id = UUID()
@@ -190,6 +192,7 @@ enum GoodreadsImport {
         func col(_ name: String) -> Int? { header.firstIndex(of: name) }
         guard let iTitle = col("Title"), let iShelf = col("Exclusive Shelf") else { throw ReaderError("This isn't a Goodreads library export.") }
         let iAuthor = col("Author"), iRead = col("Date Read"), iIsbn = col("ISBN"), iIsbn13 = col("ISBN13")
+        let iPages = col("Number of Pages")
 
         // Clear the history, then fill it from the file.
         for e in (try? context.fetch(FetchDescriptor<FinishedEntry>())) ?? [] { context.delete(e) }
@@ -204,7 +207,9 @@ enum GoodreadsImport {
             switch v(iShelf) {
             case "read":
                 guard let d = parseDate(v(iRead)) else { r.noDate += 1; continue }
-                context.insert(FinishedEntry(title: title, author: author, date: d, source: "goodreads"))
+                let e = FinishedEntry(title: title, author: author, date: d, source: "goodreads")
+                e.pages = Int(v(iPages)) ?? 0
+                context.insert(e)
                 r.imported += 1
             case "did-not-finish":
                 let isbns = [cleanISBN(v(iIsbn)), cleanISBN(v(iIsbn13))].filter { !$0.isEmpty }

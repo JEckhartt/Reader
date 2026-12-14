@@ -25,6 +25,7 @@ enum LibraryBackup {
         var metadataJSON: String, series: String, seriesIndex: Double, tags: [String]
         var calibreUUID: String, isbn: String, sourcePath: String, fileName: String, calibreAdded: Date?
         var currentChapterTitle: String, chapterMinutesLeft: Int, estimatedPages: Int, readingSeconds: Double
+        var trackedProgress: Double?
     }
 
     struct AnnotationData: Codable {
@@ -34,7 +35,7 @@ enum LibraryBackup {
 
     struct CollectionData: Codable { var id: UUID, name: String, created: Date, bookIDs: [UUID] }
     struct DayData: Codable { var day: String, seconds: Double }
-    struct FinishedData: Codable { var id: UUID, title: String, author: String, date: Date, source: String, bookID: UUID? }
+    struct FinishedData: Codable { var id: UUID, title: String, author: String, date: Date, source: String, bookID: UUID?, pages: Int? }
 
     // MARK: Making
 
@@ -50,7 +51,7 @@ enum LibraryBackup {
                      series: b.series, seriesIndex: b.seriesIndex, tags: b.tags, calibreUUID: b.calibreUUID, isbn: b.isbn,
                      sourcePath: b.sourcePath, fileName: b.fileName, calibreAdded: b.calibreAdded,
                      currentChapterTitle: b.currentChapterTitle, chapterMinutesLeft: b.chapterMinutesLeft,
-                     estimatedPages: b.estimatedPages, readingSeconds: b.readingSeconds)
+                     estimatedPages: b.estimatedPages, readingSeconds: b.readingSeconds, trackedProgress: b.trackedProgress)
         }
         f.annotations = ((try? context.fetch(FetchDescriptor<Annotation>())) ?? []).map { a in
             AnnotationData(id: a.id, bookID: a.book?.id, kindRaw: a.kindRaw, chapterIndex: a.chapterIndex,
@@ -62,7 +63,7 @@ enum LibraryBackup {
         }
         f.days = ((try? context.fetch(FetchDescriptor<ReadingDay>())) ?? []).map { DayData(day: $0.day, seconds: $0.seconds) }
         f.finished = ((try? context.fetch(FetchDescriptor<FinishedEntry>())) ?? []).map {
-            FinishedData(id: $0.id, title: $0.title, author: $0.author, date: $0.date, source: $0.source, bookID: $0.bookID)
+            FinishedData(id: $0.id, title: $0.title, author: $0.author, date: $0.date, source: $0.source, bookID: $0.bookID, pages: $0.pages)
         }
         return f
     }
@@ -159,6 +160,7 @@ enum LibraryBackup {
             b.tags = d.tags; b.calibreUUID = d.calibreUUID; b.isbn = d.isbn; b.sourcePath = d.sourcePath
             b.fileName = d.fileName; b.calibreAdded = d.calibreAdded; b.currentChapterTitle = d.currentChapterTitle
             b.chapterMinutesLeft = d.chapterMinutesLeft; b.estimatedPages = d.estimatedPages; b.readingSeconds = d.readingSeconds
+            b.trackedProgress = d.trackedProgress ?? 0
             r.books += 1
         }
 
@@ -198,6 +200,7 @@ enum LibraryBackup {
         for d in f.finished where !finished.contains(d.id) {
             let e = FinishedEntry(title: d.title, author: d.author, date: d.date, source: d.source, bookID: d.bookID)
             e.id = d.id
+            e.pages = d.pages ?? 0
             context.insert(e)
         }
 

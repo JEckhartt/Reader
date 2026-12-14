@@ -8,6 +8,8 @@ struct BookInfoView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var editing = false
     @State private var collections = false
+    @State private var allHighlights = false
+    @Query private var library: [Book]
 
     private var meta: BookMetadata { book.extraMetadata }
 
@@ -44,6 +46,22 @@ struct BookInfoView: View {
                     header
                     actions.padding(.horizontal).padding(.top, 18)
                     facts.padding(.horizontal).padding(.top, 16)
+                    if let est = estimate {
+                        Text(paceText(est))
+                            .font(.caption).foregroundStyle(.secondary)
+                            .padding(.horizontal).padding(.top, 8)
+                    }
+                    if !book.highlights.isEmpty {
+                        section("Highlights", trailing: book.highlights.count > 3 ? "All \(book.highlights.count)" : nil, onTrailing: { allHighlights = true }) {
+                            Text("Tap one to jump to it in the book").font(.caption).foregroundStyle(.secondary)
+                            VStack(spacing: 0) {
+                                ForEach(Array(book.highlights.prefix(3).enumerated()), id: \.element.id) { i, h in
+                                    HighlightRow(annotation: h, format: book.format) { jump(to: h) }
+                                    if i < min(3, book.highlights.count) - 1 { Divider() }
+                                }
+                            }
+                        }
+                    }
                     if !book.summary.isEmpty {
                         section("About") {
                             Text(book.summary).font(.body).foregroundStyle(.secondary).lineSpacing(3).textSelection(.enabled)
@@ -100,6 +118,20 @@ struct BookInfoView: View {
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $editing) { EditDetailsView(book: book) }
             .sheet(isPresented: $collections) { CollectionPicker(book: book) }
+            .sheet(isPresented: $allHighlights) {
+                NavigationStack {
+                    List(book.highlights) { h in
+                        HighlightRow(annotation: h, format: book.format) {
+                            allHighlights = false
+                            jump(to: h)
+                        }
+                    }
+                    .listStyle(.plain)
+                    .navigationTitle("Highlights")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { allHighlights = false } } }
+                }
+            }
         }
     }
 
@@ -135,10 +167,16 @@ struct BookInfoView: View {
                 dismiss()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { app.open(book) }
             } label: {
-                Label(book.progress > 0 ? "Continue · \(book.percentText)" : "Read", systemImage: "play.fill")
-                    .font(.headline)
+                VStack(spacing: 1) {
+                    Label(book.progress > 0 ? "Continue · \(book.percentText)" : "Read", systemImage: "play.fill")
+                        .font(.headline)
+                    if let est = estimate {
+                        Text("About \(ReadingEstimate.long(est.seconds)) left")
+                            .font(.caption.weight(.semibold)).opacity(0.75)
+                    }
+                }
                     .frame(maxWidth: .infinity)
-                    .frame(height: 50)
+                    .frame(height: estimate == nil ? 50 : 54)
                     .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .foregroundStyle(Color.black)
             }
@@ -150,7 +188,7 @@ struct BookInfoView: View {
             } label: {
                 Image(systemName: book.status == .finished ? "checkmark.circle.fill" : "checkmark")
                     .font(.title3.weight(.semibold))
-                    .frame(width: 50, height: 50)
+                    .frame(width: estimate == nil ? 50 : 54, height: estimate == nil ? 50 : 54)
                     .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .foregroundStyle(book.status == .finished ? Color.accentColor : Color.primary)
             }
@@ -168,7 +206,11 @@ struct BookInfoView: View {
                 fact("PAGES", "~\(book.estimatedPages)")
                 Divider().frame(height: 30)
             }
-            fact("STATUS", book.status.label)
+            if let est = estimate {
+                fact("TIME LEFT", ReadingEstimate.short(est.seconds), accent: true)
+            } else {
+                fact("STATUS", book.status.label)
+            }
             Divider().frame(height: 30)
             fact("HIGHLIGHTS", "\(book.highlights.count)")
         }
@@ -176,18 +218,47 @@ struct BookInfoView: View {
         .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
-    private func fact(_ label: String, _ value: String) -> some View {
+    private func fact(_ label: String, _ value: String, accent: Bool = false) -> some View {
         VStack(spacing: 3) {
             Text(label).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
             Text(value).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                .foregroundStyle(accent ? Color.accentColor : Color.primary)
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 4)
     }
 
-    private func section<Content: View>(_ title: String, footer: String? = nil, @ViewBuilder content: () -> Content) -> some View {
+    private var estimate: ReadingEstimate.Result? { ReadingEstimate.timeLeft(for: book, library: library) }
+
+    private func paceText(_ e: ReadingEstimate.Result) -> String {
+        let pace = e.pagesPerMinute.map { String(format: " About %.1f pages a minute.", $0) } ?? ""
+        return (e.ownPace ? "Based on how fast you read this book." : "Based on your reading speed in other books.") + pace
+    }
+
+    /// Closes the overview and opens the book at the highlight.
+    private func jump(to h: Annotation) {
+        if book.format == .pdf {
+            book.pdfPage = h.pdfPage
+        } else {
+            book.chapterIndex = h.chapterIndex
+            book.chapterOffset = max(1, h.startOffset)
+            book.chapterProgress = 0
+        }
+        try? book.modelContext?.save()
+        dismiss()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { app.open(book) }
+    }
+
+    private func section<Content: View>(_ title: String, footer: String? = nil, trailing: String? = nil, onTrailing: (() -> Void)? = nil,
+                                         @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline)
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(.headline)
+                Spacer()
+                if let trailing, let onTrailing {
+                    Button(trailing, action: onTrailing).font(.subheadline)
+                }
+            }
             content()
             if let footer { Text(footer).font(.caption).foregroundStyle(.secondary) }
         }
@@ -295,5 +366,37 @@ struct FlowLayout: Layout {
             x += s.width + spacing
             row = max(row, s.height)
         }
+    }
+}
+
+/// A highlight with its colour, text and where it is; tapping opens the book there.
+struct HighlightRow: View {
+    let annotation: Annotation
+    let format: BookFormat
+    let onTap: () -> Void
+
+    private var location: String {
+        let pct = "\(Int((annotation.progress * 100).rounded()))%"
+        if format == .pdf { return "Page \(annotation.pdfPage + 1)" }
+        let ch = annotation.chapterTitle.isEmpty ? "Chapter \(annotation.chapterIndex + 1)" : annotation.chapterTitle
+        return annotation.progress > 0 ? "\(ch) · \(pct)" : ch
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 12) {
+                RoundedRectangle(cornerRadius: 2).fill(annotation.color.color).frame(width: 4)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("\u{201C}\(annotation.text.trimmed)\u{201D}").font(.subheadline).lineLimit(4).multilineTextAlignment(.leading)
+                    Text(location).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens the book at this highlight")
     }
 }

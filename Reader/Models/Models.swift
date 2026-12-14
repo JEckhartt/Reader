@@ -99,6 +99,9 @@ final class Book {
     var estimatedPages: Int = 0
     /// Total time spent reading, in seconds.
     var readingSeconds: Double = 0
+    /// Progress made by reading page by page in Reader (jumps don't count). With
+    /// readingSeconds it gives this book's reading pace.
+    var trackedProgress: Double = 0
 
     @Relationship(deleteRule: .cascade, inverse: \Annotation.book)
     var annotations: [Annotation] = []
@@ -138,6 +141,13 @@ final class Book {
         set {
             metadataJSON = newValue.isEmpty ? "" : (try? String(decoding: JSONEncoder().encode(newValue), as: UTF8.self)) ?? ""
         }
+    }
+
+    /// Sets the reading position's progress; small forward steps count towards the pace.
+    func noteProgress(_ new: Double) {
+        let d = new - progress
+        if d > 0 && d < 0.05 { trackedProgress += d }
+        progress = new
     }
 
     /// Tagged "Did not finish" (from Goodreads).
