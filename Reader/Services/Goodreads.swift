@@ -108,7 +108,9 @@ enum BookMatch {
     static func authorKey(_ a: String) -> String {
         var s = a.trimmed
         if let comma = s.firstIndex(of: ",") {
-            s = s[s.index(after: comma)...].trimmed + " " + s[..<comma].trimmed
+            let first = String(s[s.index(after: comma)...]).trimmed
+            let last = String(s[..<comma]).trimmed
+            s = first + " " + last
         }
         return GoodreadsImport.normalize(s).replacingOccurrences(of: " ", with: "")
     }
