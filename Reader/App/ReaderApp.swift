@@ -132,7 +132,8 @@ final class AppState: ObservableObject {
 
     func open(_ book: Book) {
         book.lastOpened = Date()
-        if book.status == .unread { book.status = .reading }
+        if book.status == .unread { LibraryActions.setStatus(.reading, for: book) }
+        if book.startedDate == nil && book.status == .reading { book.startedDate = Date() }
         readingBook = book
     }
 }

@@ -122,6 +122,7 @@ final class PDFReaderController: NSObject, ObservableObject, UIGestureRecognizer
         pageIndex = document.index(for: p)
         book.pdfPage = pageIndex
         book.noteProgress(pageCount > 0 ? Double(pageIndex + 1) / Double(pageCount) : 0)
+        book.finishIfNearEnd()
         book.lastOpened = Date()
         book.currentChapterTitle = "Page \(pageIndex + 1) of \(pageCount)"
         book.chapterMinutesLeft = -1

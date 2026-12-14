@@ -92,20 +92,15 @@ struct LibraryView: View {
         func done(_ g: BookGroup) -> Double {
             g.books.reduce(0) { $0 + ($1.status == .finished ? 1 : $1.progress) } / Double(max(g.books.count, 1))
         }
+        func byDate(_ f: [UUID: Date]) -> [BookGroup] {
+            func last(_ g: BookGroup) -> Date? { g.books.compactMap { f[$0.id] }.max() }
+            return list.sorted { Self.newerFirst(last($0), last($1)) ?? byName($0, $1) }
+        }
         switch sort {
         case .recent:
-            return list.sorted { latest($0, { $0.lastOpened ?? $0.addedDate }) > latest($1, { $0.lastOpened ?? $0.addedDate }) }
+            return byDate(readDates)
         case .finished:
-            let f = finishedDates
-            func last(_ g: BookGroup) -> Date? { g.books.compactMap { f[$0.id] }.max() }
-            return list.sorted {
-                switch (last($0), last($1)) {
-                case let (a?, b?): return a > b
-                case (.some, nil): return true
-                case (nil, .some): return false
-                default: return byName($0, $1)
-                }
-            }
+            return byDate(finishedDates)
         case .added:
             return list.sorted { latest($0, \.addedDate) > latest($1, \.addedDate) }
         case .author:
@@ -126,17 +121,45 @@ struct LibraryView: View {
         return counts.max { $0.value.count < $1.value.count }?.key ?? ""
     }
 
-    /// Latest date each book was finished: from Reader, or from the Goodreads history.
+    /// Newer date first; a missing date goes last. Nil when both are equal or missing.
+    static func newerFirst(_ a: Date?, _ b: Date?) -> Bool? {
+        switch (a, b) {
+        case let (x?, y?): return x == y ? nil : x > y
+        case (.some, nil): return true
+        case (nil, .some): return false
+        default: return nil
+        }
+    }
+
+    /// Latest date each book was finished: the finished history (Reader and Goodreads) first;
+    /// the book's own finished date only when it has no entry there.
     private var finishedDates: [UUID: Date] {
         var out: [UUID: Date] = [:]
         func note(_ id: UUID, _ d: Date) { if out[id].map({ d > $0 }) ?? true { out[id] = d } }
-        for b in books { if let d = b.finishedDate, b.status == .finished { note(b.id, d) } }
+        let ids = Set(books.map(\.id))
         let index = BookMatch.Index(books)
         for e in finishedEntries {
-            if let id = e.bookID, books.contains(where: { $0.id == id }) { note(id, e.date) }
+            if let id = e.bookID, ids.contains(id) { note(id, e.date) }
             else if let b = index.find(title: e.title, author: e.author, isbns: []) { note(b.id, e.date) }
         }
+        for b in books where out[b.id] == nil && b.status == .finished { if let d = b.finishedDate { out[b.id] = d } }
         return out
+    }
+
+    /// When each book was last read: opened in Reader, or finished. Never-read books are left out.
+    private var readDates: [UUID: Date] {
+        var out = finishedDates
+        for b in books { if let d = b.lastOpened, out[b.id].map({ d > $0 }) ?? true { out[b.id] = d } }
+        return out
+    }
+
+    /// Sort options that make sense for what's shown.
+    private var sortOptions: [LibrarySort] {
+        switch browse {
+        case .authors: return LibrarySort.allCases.filter { $0 != .title && $0 != .series }
+        case .series: return LibrarySort.allCases.filter { $0 != .series }
+        default: return LibrarySort.allCases
+        }
     }
 
     private var groupSortLabel: String {
@@ -155,17 +178,9 @@ struct LibraryView: View {
         let q = search.trimmed.lowercased()
         if !q.isEmpty { list = list.filter { $0.title.lowercased().contains(q) || $0.author.lowercased().contains(q) } }
         switch sort {
-        case .recent: list.sort { ($0.lastOpened ?? $0.dateAdded) > ($1.lastOpened ?? $1.dateAdded) }
-        case .finished:
-            let f = finishedDates
-            list.sort {
-                switch (f[$0.id], f[$1.id]) {
-                case let (a?, b?): return a > b
-                case (.some, nil): return true
-                case (nil, .some): return false
-                default: return $0.title.localizedStandardCompare($1.title) == .orderedAscending
-                }
-            }
+        case .recent, .finished:
+            let f = sort == .recent ? readDates : finishedDates
+            list.sort { Self.newerFirst(f[$0.id], f[$1.id]) ?? ($0.title.localizedStandardCompare($1.title) == .orderedAscending) }
         case .added: list.sort { $0.addedDate > $1.addedDate }
         case .title: list.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         case .author: list.sort { $0.author.localizedStandardCompare($1.author) == .orderedAscending }
@@ -237,11 +252,13 @@ struct LibraryView: View {
                 if selection == nil { ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Picker("Sort", selection: $sortRaw) {
-                            ForEach(LibrarySort.allCases) { Text($0.label).tag($0.rawValue) }
+                            ForEach(sortOptions) { Text($0.label).tag($0.rawValue) }
                         }
                         Divider()
-                        Button { grid.toggle() } label: {
-                            Label(grid ? "Show as List" : "Show as Grid", systemImage: grid ? "list.bullet" : "square.grid.2x2")
+                        if browse != .authors {
+                            Button { grid.toggle() } label: {
+                                Label(grid ? "Show as List" : "Show as Grid", systemImage: grid ? "list.bullet" : "square.grid.2x2")
+                            }
                         }
                         Button { manageCollections = true } label: { Label("Edit Collections", systemImage: "rectangle.stack") }
                         if importer.libraryFolderName != nil {

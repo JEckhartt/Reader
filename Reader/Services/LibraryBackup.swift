@@ -26,6 +26,7 @@ enum LibraryBackup {
         var calibreUUID: String, isbn: String, sourcePath: String, fileName: String, calibreAdded: Date?
         var currentChapterTitle: String, chapterMinutesLeft: Int, estimatedPages: Int, readingSeconds: Double
         var trackedProgress: Double?
+        var startedDate: Date?
     }
 
     struct AnnotationData: Codable {
@@ -51,7 +52,7 @@ enum LibraryBackup {
                      series: b.series, seriesIndex: b.seriesIndex, tags: b.tags, calibreUUID: b.calibreUUID, isbn: b.isbn,
                      sourcePath: b.sourcePath, fileName: b.fileName, calibreAdded: b.calibreAdded,
                      currentChapterTitle: b.currentChapterTitle, chapterMinutesLeft: b.chapterMinutesLeft,
-                     estimatedPages: b.estimatedPages, readingSeconds: b.readingSeconds, trackedProgress: b.trackedProgress)
+                     estimatedPages: b.estimatedPages, readingSeconds: b.readingSeconds, trackedProgress: b.trackedProgress, startedDate: b.startedDate)
         }
         f.annotations = ((try? context.fetch(FetchDescriptor<Annotation>())) ?? []).map { a in
             AnnotationData(id: a.id, bookID: a.book?.id, kindRaw: a.kindRaw, chapterIndex: a.chapterIndex,
@@ -161,6 +162,7 @@ enum LibraryBackup {
             b.fileName = d.fileName; b.calibreAdded = d.calibreAdded; b.currentChapterTitle = d.currentChapterTitle
             b.chapterMinutesLeft = d.chapterMinutesLeft; b.estimatedPages = d.estimatedPages; b.readingSeconds = d.readingSeconds
             b.trackedProgress = d.trackedProgress ?? 0
+            b.startedDate = d.startedDate
             r.books += 1
         }
 

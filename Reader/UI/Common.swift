@@ -166,12 +166,15 @@ enum LibraryActions {
         case .finished: if book.finishedDate == nil { book.finishedDate = Date() }
         case .unread:
             book.finishedDate = nil
+            book.startedDate = nil
             book.progress = 0
             book.chapterIndex = 0
             book.chapterOffset = 0
             book.chapterProgress = 0
             book.pdfPage = 0
-        case .reading: book.finishedDate = nil
+        case .reading:
+            book.finishedDate = nil
+            if book.startedDate == nil { book.startedDate = Date() }
         }
     }
 }

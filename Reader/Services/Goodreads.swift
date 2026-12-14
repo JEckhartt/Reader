@@ -199,6 +199,7 @@ enum GoodreadsImport {
 
         let library = BookMatch.Index((try? context.fetch(FetchDescriptor<Book>())) ?? [])
         var r = Result()
+        var latestRead: [UUID: Date] = [:]
         for row in rows.dropFirst() {
             func v(_ i: Int?) -> String { guard let i, i < row.count else { return "" }; return row[i].trimmed }
             let title = v(iTitle)
@@ -209,6 +210,17 @@ enum GoodreadsImport {
                 guard let d = parseDate(v(iRead)) else { r.noDate += 1; continue }
                 let e = FinishedEntry(title: title, author: author, date: d, source: "goodreads")
                 e.pages = Int(v(iPages)) ?? 0
+                let isbns = [cleanISBN(v(iIsbn13)), cleanISBN(v(iIsbn))].filter { !$0.isEmpty }
+                // A library book you've read: link it, and mark it finished on that date
+                // (not a book you're reading again right now).
+                if let b = library.find(title: title, author: author, isbns: isbns) {
+                    e.bookID = b.id
+                    if b.status != .reading {
+                        b.status = .finished
+                        // Read more than once: the latest date.
+                        if (latestRead[b.id] ?? .distantPast) < d { latestRead[b.id] = d; b.finishedDate = d }
+                    }
+                }
                 context.insert(e)
                 r.imported += 1
             case "did-not-finish":

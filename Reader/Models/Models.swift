@@ -73,6 +73,8 @@ final class Book {
     var pdfPage: Int = 0
     var statusRaw: String = ReadingStatus.unread.rawValue
     var finishedDate: Date?
+    /// When you started reading: set when a book is first opened, cleared when marked unread.
+    var startedDate: Date?
     var summary: String = ""
     var publisher: String = ""
     var language: String = ""
@@ -148,6 +150,12 @@ final class Book {
         let d = new - progress
         if d > 0 && d < 0.05 { trackedProgress += d }
         progress = new
+    }
+
+    /// Reading at 99% or more counts as finished, dated today.
+    @MainActor
+    func finishIfNearEnd() {
+        if progress >= 0.99 && status != .finished { LibraryActions.setStatus(.finished, for: self) }
     }
 
     /// Tagged "Did not finish" (from Goodreads).

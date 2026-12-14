@@ -9,6 +9,7 @@ struct BookInfoView: View {
     @State private var editing = false
     @State private var collections = false
     @State private var allHighlights = false
+    @State private var editDates = false
     @Query private var library: [Book]
 
     private var meta: BookMetadata { book.extraMetadata }
@@ -51,6 +52,22 @@ struct BookInfoView: View {
                             .font(.caption).foregroundStyle(.secondary)
                             .padding(.horizontal).padding(.top, 8)
                     }
+                    Button { editDates = true } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "calendar").foregroundStyle(Color.accentColor)
+                            Text(datesText).foregroundStyle(book.startedDate == nil && book.finishedDate == nil ? .secondary : .primary)
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                        .font(.subheadline)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 46)
+                        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal).padding(.top, 12)
+                    .accessibilityHint("Edit start and finish dates")
                     if !book.highlights.isEmpty {
                         section("Highlights", trailing: book.highlights.count > 3 ? "All \(book.highlights.count)" : nil, onTrailing: { allHighlights = true }) {
                             Text("Tap one to jump to it in the book").font(.caption).foregroundStyle(.secondary)
@@ -118,6 +135,7 @@ struct BookInfoView: View {
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $editing) { EditDetailsView(book: book) }
             .sheet(isPresented: $collections) { CollectionPicker(book: book) }
+            .sheet(isPresented: $editDates) { ReadingDatesEditor(book: book) }
             .sheet(isPresented: $allHighlights) {
                 NavigationStack {
                     List(book.highlights) { h in
@@ -226,6 +244,17 @@ struct BookInfoView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 4)
+    }
+
+    private var datesText: String {
+        func f(_ d: Date) -> String { d.formatted(date: .abbreviated, time: .omitted) }
+        let finished = book.status == .finished ? book.finishedDate : nil
+        switch (book.startedDate, finished) {
+        case let (s?, e?): return "Started \(f(s)) · Finished \(f(e))"
+        case let (s?, nil): return "Started \(f(s))"
+        case let (nil, e?): return "Finished \(f(e))"
+        default: return "Add start and finish dates"
+        }
     }
 
     private var estimate: ReadingEstimate.Result? { ReadingEstimate.timeLeft(for: book, library: library) }
@@ -398,5 +427,70 @@ struct HighlightRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint("Opens the book at this highlight")
+    }
+}
+
+/// Start and finish dates of a book. Turning Finished on marks the book finished;
+/// turning it off puts it back to Reading.
+private struct ReadingDatesEditor: View {
+    @Bindable var book: Book
+    @Environment(\.dismiss) private var dismiss
+    @State private var hasStart: Bool
+    @State private var start: Date
+    @State private var hasFinish: Bool
+    @State private var finish: Date
+
+    init(book: Book) {
+        self.book = book
+        _hasStart = State(initialValue: book.startedDate != nil)
+        _start = State(initialValue: book.startedDate ?? Date())
+        _hasFinish = State(initialValue: book.status == .finished)
+        _finish = State(initialValue: book.finishedDate ?? Date())
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle("Started", isOn: $hasStart.animation())
+                    if hasStart {
+                        DatePicker("Date", selection: $start, in: ...Date(), displayedComponents: .date)
+                    }
+                }
+                Section {
+                    Toggle("Finished", isOn: $hasFinish.animation())
+                    if hasFinish {
+                        DatePicker("Date", selection: $finish, in: (hasStart ? start : .distantPast)...Date(), displayedComponents: .date)
+                    }
+                } footer: {
+                    Text(book.status == .finished ? "Turning this off puts the book back to Reading." : "Turning this on marks the book as finished.")
+                }
+            }
+            .navigationTitle("Reading Dates")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Save") { save(); dismiss() } }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func save() {
+        if hasFinish {
+            if book.status != .finished { LibraryActions.setStatus(.finished, for: book) }
+            let date = hasStart ? max(finish, start) : finish
+            book.finishedDate = date
+            // Keep the finished history (stats) in step: its latest entry for this book.
+            if let ctx = book.modelContext {
+                let id: UUID? = book.id
+                let d = FetchDescriptor<FinishedEntry>(predicate: #Predicate { $0.bookID == id }, sortBy: [SortDescriptor(\.date, order: .reverse)])
+                if let e = try? ctx.fetch(d).first { e.date = date }
+            }
+        } else if book.status == .finished {
+            LibraryActions.setStatus(.reading, for: book)
+        }
+        book.startedDate = hasStart ? start : nil
+        try? book.modelContext?.save()
     }
 }

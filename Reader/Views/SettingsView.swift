@@ -15,6 +15,8 @@ struct SettingsView: View {
     @State private var pickBackup = false
     @State private var pendingRestore: LibraryBackup.File?
     @State private var lastBackup: Date?
+    /// Settings is a sheet, so the app's toasts would be hidden behind it: show results here.
+    @State private var notice: String?
     @State private var rebuilding = false
 
     var body: some View {
@@ -43,7 +45,7 @@ struct SettingsView: View {
                                 let n = await LibraryRebuild.run(context: context)
                                 rebuilding = false
                                 orphanCount = LibraryRebuild.orphans(known: Set(books.map(\.folderName))).count
-                                importer.show("\(n) book\(n == 1 ? "" : "s") added back to the library.")
+                                notice = ("\(n) book\(n == 1 ? "" : "s") added back to the library.")
                             }
                         } label: {
                             HStack {
@@ -65,14 +67,14 @@ struct SettingsView: View {
                         do {
                             try LibraryBackup.saveToFolder(context: context)
                             lastBackup = LibraryBackup.lastBackup
-                            importer.show("Backup saved in Files › On My iPhone › Reader › Backups.")
-                        } catch { importer.show("Backup failed: \(error.localizedDescription)") }
+                            notice = ("Backup saved. You'll find it in Files › On My iPhone › Reader › Backups.")
+                        } catch { notice = ("Backup failed: \(error.localizedDescription)") }
                     }
                     Button("Export Backup…") {
                         do {
                             exportDoc = BackupDocument(data: try LibraryBackup.encode(LibraryBackup.make(context: context)))
                             exporting = true
-                        } catch { importer.show("Export failed: \(error.localizedDescription)") }
+                        } catch { notice = ("Export failed: \(error.localizedDescription)") }
                     }
                     Button("Restore from Backup…") { pickBackup = true }
                 } header: {
@@ -102,7 +104,7 @@ struct SettingsView: View {
                 lastBackup = LibraryBackup.lastBackup
             }
             .fileExporter(isPresented: $exporting, document: exportDoc, contentType: .json, defaultFilename: LibraryBackup.fileName) { result in
-                if case .failure(let e) = result { importer.show("Export failed: \(e.localizedDescription)") }
+                if case .failure(let e) = result { notice = ("Export failed: \(e.localizedDescription)") }
             }
             .fileImporter(isPresented: $pickBackup, allowedContentTypes: [.json]) { result in
                 guard case .success(let url) = result else { return }
@@ -110,7 +112,7 @@ struct SettingsView: View {
                 defer { if ok { url.stopAccessingSecurityScopedResource() } }
                 do {
                     pendingRestore = try LibraryBackup.decode(try Data(contentsOf: url))
-                } catch { importer.show(error.localizedDescription) }
+                } catch { notice = (error.localizedDescription) }
             }
             .confirmationDialog("Restore this backup?", isPresented: Binding(get: { pendingRestore != nil }, set: { if !$0 { pendingRestore = nil } }), titleVisibility: .visible) {
                 Button("Restore") {
@@ -121,12 +123,15 @@ struct SettingsView: View {
                     var msg = "Restored \(r.books) book\(r.books == 1 ? "" : "s")"
                     if r.highlights > 0 { msg += " · \(r.highlights) highlights" }
                     if r.missingFiles > 0 { msg += " · \(r.missingFiles) skipped (book files no longer on this iPhone)" }
-                    importer.show(msg, seconds: 10)
+                    notice = msg
                 }
             } message: {
                 if let f = pendingRestore {
                     Text("Backup from \(f.created.formatted(date: .abbreviated, time: .shortened)) with \(f.books.count) books. Progress, status and details of those books are set to the backup's; highlights, collections, reading time and finished history are added. Nothing is deleted.")
                 }
+            }
+            .alert(notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
+                Button("OK", role: .cancel) {}
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
