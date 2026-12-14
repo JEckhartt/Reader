@@ -436,9 +436,12 @@ private struct FinishedList: View {
             let a = (i.book?.author ?? i.entry.author).trimmed
             if !a.isEmpty { c[a, default: 0] += 1 }
         }
-        return c.map { (name: $0.key, count: $0.value) }
-            .sorted { $0.count == $1.count ? $0.name < $1.name : $0.count > $1.count }
-            .prefix(3).map { $0 }
+        let pairs: [(name: String, count: Int)] = c.map { (name: $0.key, count: $0.value) }
+        let sorted = pairs.sorted { (x: (name: String, count: Int), y: (name: String, count: Int)) -> Bool in
+            if x.count != y.count { return x.count > y.count }
+            return x.name < y.name
+        }
+        return Array(sorted.prefix(3))
     }
 
     // MARK: List
