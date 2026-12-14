@@ -104,58 +104,38 @@ enum BookMatch {
         return n.replacingOccurrences(of: " ", with: "")
     }
 
-    /// Surname, lowercased: "Hobb, Robin" and "Robin Hobb" both give "hobb".
-    static func surname(_ a: String) -> String {
-        let s = a.trimmed
-        if let comma = s.firstIndex(of: ",") { return GoodreadsImport.normalize(String(s[..<comma])).replacingOccurrences(of: " ", with: "") }
-        return GoodreadsImport.normalize(s).split(separator: " ").last.map(String.init) ?? ""
+    /// Full author name, lowercased, no punctuation or spaces; "Hobb, Robin" → "robinhobb".
+    static func authorKey(_ a: String) -> String {
+        var s = a.trimmed
+        if let comma = s.firstIndex(of: ",") {
+            s = s[s.index(after: comma)...].trimmed + " " + s[..<comma].trimmed
+        }
+        return GoodreadsImport.normalize(s).replacingOccurrences(of: " ", with: "")
     }
 
-    static func same(_ book: Book, title: String, author: String, isbns: [String]) -> Bool {
-        Index([book]).find(title: title, author: author, isbns: isbns) != nil
-    }
-
-    /// Matches in order of certainty: ISBN; the same whole title; then a title against the
-    /// other's title-without-subtitle ("Dune" = "Dune: Book One"). Never subtitle-less
-    /// against subtitle-less, which would make every "Series: X" the same book. Authors must
-    /// share a surname; a less-than-exact title must point at exactly one book.
+    /// Matches on title and author only: the same title (without Goodreads' series in
+    /// brackets) and the same full author name.
     struct Index {
-        private var byISBN: [String: Book] = [:]
-        private var byFull: [String: [Book]] = [:]
-        private var byShort: [String: [Book]] = [:]
-        private var surnames: [UUID: Set<String>] = [:]
+        private var byTitle: [String: [Book]] = [:]
+        private var authors: [UUID: Set<String>] = [:]
 
         init(_ books: [Book]) {
             for b in books {
-                let i = BookMatch.isbn13(b.isbn)
-                if !i.isEmpty { byISBN[i] = b }
-                byFull[BookMatch.fullKey(b.title), default: []].append(b)
-                if let k = BookMatch.shortKey(b.title) { byShort[k, default: []].append(b) }
-                surnames[b.id] = Set(([b.author] + b.authorList).flatMap { $0.components(separatedBy: " & ") }.map(BookMatch.surname).filter { !$0.isEmpty })
+                byTitle[BookMatch.fullKey(b.title), default: []].append(b)
+                authors[b.id] = Set(([b.author] + b.authorList).flatMap { $0.components(separatedBy: " & ") }
+                    .map(BookMatch.authorKey).filter { !$0.isEmpty })
             }
         }
 
-        func find(title: String, author: String, isbns: [String]) -> Book? {
-            for s in isbns { let i = BookMatch.isbn13(s); if !i.isEmpty, let b = byISBN[i] { return b } }
-            let last = BookMatch.surname(author)
-            func sameAuthor(_ b: Book) -> Bool {
-                let s = surnames[b.id] ?? []
-                return last.isEmpty || s.isEmpty || s.contains(last)
-            }
-            let full = BookMatch.fullKey(title)
-            // Same whole title. Several (the same book in two formats): any of them.
-            let exact = (byFull[full] ?? []).filter(sameAuthor)
-            if let b = exact.first, !last.isEmpty || exact.count == 1 { return b }
-            guard !last.isEmpty else { return nil }
-            // "Title: Subtitle" here, "Title" in the library.
-            if let short = BookMatch.shortKey(title) {
-                let c = (byFull[short] ?? []).filter(sameAuthor)
-                if Set(c.map(\.title)).count == 1 { return c.first }
-            }
-            // "Title" here, "Title: Subtitle" in the library.
-            let c = (byShort[full] ?? []).filter(sameAuthor)
-            if Set(c.map(\.title)).count == 1 { return c.first }
-            return nil
+        /// Every library copy of the book (it can be there in more than one format).
+        func findAll(title: String, author: String) -> [Book] {
+            let a = BookMatch.authorKey(author)
+            guard !a.isEmpty else { return [] }
+            return (byTitle[BookMatch.fullKey(title)] ?? []).filter { authors[$0.id]?.contains(a) == true }
+        }
+
+        func find(title: String, author: String, isbns: [String] = []) -> Book? {
+            findAll(title: title, author: author).first
         }
     }
 }
@@ -255,27 +235,23 @@ enum GoodreadsImport {
                 guard let d = parseDate(v(iRead)) else { r.noDate += 1; continue }
                 let e = FinishedEntry(title: title, author: author, date: d, source: "goodreads")
                 e.pages = Int(v(iPages)) ?? 0
-                let isbns = [cleanISBN(v(iIsbn13)), cleanISBN(v(iIsbn))].filter { !$0.isEmpty }
-                // A library book you've read: link it, and mark it finished on that date
-                // (not a book you're reading again right now).
-                if let b = library.find(title: title, author: author, isbns: isbns) {
-                    e.bookID = b.id
-                    if b.status != .reading {
-                        b.status = .finished
-                        // Read more than once: the latest date.
-                        if (latestRead[b.id] ?? .distantPast) < d { latestRead[b.id] = d; b.finishedDate = d }
-                    }
+                // A library book you've read (same title and author): finished on the
+                // Goodreads date, whatever its status was. Read more than once: the latest date.
+                let matches = library.findAll(title: title, author: author)
+                e.bookID = matches.first?.id
+                for b in matches {
+                    b.status = .finished
+                    if (latestRead[b.id] ?? .distantPast) < d { latestRead[b.id] = d; b.finishedDate = d }
                 }
                 context.insert(e)
                 r.imported += 1
             case "did-not-finish":
-                let isbns = [cleanISBN(v(iIsbn)), cleanISBN(v(iIsbn13))].filter { !$0.isEmpty }
-                if let b = library.find(title: title, author: author, isbns: isbns) {
-                    if !b.tags.contains(FinishedLog.dnfTag) {
-                        b.tags.append(FinishedLog.dnfTag)
-                        r.dnfTagged.append(b.title)
-                    }
-                } else {
+                let matches = library.findAll(title: title, author: author)
+                for b in matches where !b.tags.contains(FinishedLog.dnfTag) {
+                    b.tags.append(FinishedLog.dnfTag)
+                    r.dnfTagged.append(b.title)
+                }
+                if matches.isEmpty {
                     r.dnfNotInLibrary += 1
                 }
             default:
