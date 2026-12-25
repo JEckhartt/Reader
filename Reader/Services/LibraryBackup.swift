@@ -132,18 +132,40 @@ enum LibraryBackup {
 
     struct RestoreResult { var books = 0; var missingFiles = 0; var highlights = 0 }
 
-    /// Merges a backup into the library. Books are matched by ID; a book is only restored if
-    /// its stored files are still on this iPhone. Nothing in the library is deleted.
+    /// Merges a backup into the library. Books are matched by ID, then by Calibre ID or title +
+    /// author (books imported again); a book not in the library is only restored if its stored
+    /// files are still on this iPhone. Nothing in the library is deleted.
     @MainActor
     static func restore(_ f: File, context: ModelContext) -> RestoreResult {
         var r = RestoreResult()
         let fm = FileManager.default
-        var books = Dictionary(((try? context.fetch(FetchDescriptor<Book>())) ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let all = (try? context.fetch(FetchDescriptor<Book>())) ?? []
+        var books = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        // Books imported again after a reset get new IDs: find them by Calibre ID, else title + author.
+        let byCalibre = Dictionary(all.filter { !$0.calibreUUID.isEmpty }.map { ($0.calibreUUID, $0) }, uniquingKeysWith: { a, _ in a })
+        let index = BookMatch.Index(all)
+        var claimed = Set<UUID>()
 
         for d in f.books {
             let b: Book
             if let existing = books[d.id] {
                 b = existing
+            } else if let match = (d.calibreUUID.isEmpty ? nil : byCalibre[d.calibreUUID])
+                        ?? index.findAll(title: d.title, author: d.author).first(where: { !claimed.contains($0.id) }),
+                      !claimed.contains(match.id), f.books.allSatisfy({ $0.id != match.id }) {
+                // Same book, new copy: take the backup's reading data, keep this copy's files.
+                b = match
+                books[d.id] = match
+                claimed.insert(match.id)
+                b.lastOpened = d.lastOpened; b.progress = d.progress
+                b.chapterIndex = d.chapterIndex; b.chapterOffset = d.chapterOffset; b.chapterProgress = d.chapterProgress
+                b.pdfPage = d.pdfPage; b.statusRaw = d.statusRaw; b.finishedDate = d.finishedDate
+                b.tags = d.tags; b.dateAdded = d.dateAdded
+                b.currentChapterTitle = d.currentChapterTitle; b.chapterMinutesLeft = d.chapterMinutesLeft
+                b.readingSeconds = d.readingSeconds; b.trackedProgress = d.trackedProgress ?? 0
+                b.startedDate = d.startedDate
+                r.books += 1
+                continue
             } else {
                 guard fm.fileExists(atPath: BookStorage.booksDirectory.appendingPathComponent(d.folderName).path) else {
                     r.missingFiles += 1; continue
@@ -200,7 +222,7 @@ enum LibraryBackup {
 
         let finished = Set(((try? context.fetch(FetchDescriptor<FinishedEntry>())) ?? []).map(\.id))
         for d in f.finished where !finished.contains(d.id) {
-            let e = FinishedEntry(title: d.title, author: d.author, date: d.date, source: d.source, bookID: d.bookID)
+            let e = FinishedEntry(title: d.title, author: d.author, date: d.date, source: d.source, bookID: d.bookID.flatMap { books[$0]?.id } ?? d.bookID)
             e.id = d.id
             e.pages = d.pages ?? 0
             context.insert(e)
