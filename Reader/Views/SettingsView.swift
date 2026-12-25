@@ -107,12 +107,23 @@ struct SettingsView: View {
                 if case .failure(let e) = result { notice = ("Export failed: \(e.localizedDescription)") }
             }
             .fileImporter(isPresented: $pickBackup, allowedContentTypes: [.json]) { result in
-                guard case .success(let url) = result else { return }
-                let ok = url.startAccessingSecurityScopedResource()
-                defer { if ok { url.stopAccessingSecurityScopedResource() } }
-                do {
-                    pendingRestore = try LibraryBackup.decode(try Data(contentsOf: url))
-                } catch { notice = (error.localizedDescription) }
+                var file: LibraryBackup.File?
+                var message: String?
+                switch result {
+                case .success(let url):
+                    let ok = url.startAccessingSecurityScopedResource()
+                    defer { if ok { url.stopAccessingSecurityScopedResource() } }
+                    do { file = try LibraryBackup.decode(try Data(contentsOf: url)) }
+                    catch { message = error.localizedDescription }
+                case .failure(let e):
+                    message = "Couldn't open the backup: \(e.localizedDescription)"
+                }
+                // Wait until the file picker has closed: a question or message shown while it's
+                // still closing is dropped by iOS, which made Restore look like it did nothing.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(600))
+                    if let file { pendingRestore = file } else { notice = message }
+                }
             }
             .confirmationDialog("Restore this backup?", isPresented: Binding(get: { pendingRestore != nil }, set: { if !$0 { pendingRestore = nil } }), titleVisibility: .visible) {
                 Button("Restore") {
