@@ -106,7 +106,7 @@ struct SettingsView: View {
             .fileExporter(isPresented: $exporting, document: exportDoc, contentType: .json, defaultFilename: LibraryBackup.fileName) { result in
                 if case .failure(let e) = result { notice = ("Export failed: \(e.localizedDescription)") }
             }
-            .fileImporter(isPresented: $pickBackup, allowedContentTypes: [.json]) { result in
+            .fileImporter(isPresented: $pickBackup, allowedContentTypes: [.json, .plainText, .data]) { result in
                 var file: LibraryBackup.File?
                 var message: String?
                 switch result {
