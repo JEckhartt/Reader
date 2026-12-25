@@ -9,6 +9,8 @@ struct ReaderApp: App {
     @StateObject private var importer = BookImporter()
     @StateObject private var store = LibraryStore()
 
+    init() { SignedIdentity.fixFilePicker() }
+
     var body: some Scene {
         WindowGroup {
             if let container = store.container {

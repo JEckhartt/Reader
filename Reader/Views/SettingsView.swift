@@ -118,8 +118,8 @@ struct SettingsView: View {
                 case .failure(let e):
                     message = "Couldn't open the backup: \(e.localizedDescription)"
                 }
-                // Wait until the file picker has closed: a question or message shown while it's
-                // still closing is dropped by iOS, which made Restore look like it did nothing.
+                // Wait until the file picker has closed: iOS can drop a question or message
+                // shown while it's still closing.
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(600))
                     if let file { pendingRestore = file } else { notice = message }
